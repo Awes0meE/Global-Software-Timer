@@ -1814,11 +1814,12 @@ fn executable_path_score(path: &str, display_name: &str, process_name: &str) -> 
 }
 
 fn representative_executable_path(display_name: &str, executable_path: &str) -> String {
-    let path = executable_path.trim().replace('/', "\\");
+    let raw_path = executable_path.trim();
     if !display_name.eq_ignore_ascii_case("WPS Office") {
-        return path;
+        return raw_path.to_string();
     }
 
+    let path = raw_path.replace('/', "\\");
     let lower_path = path.to_lowercase();
     for component in [r"\et.exe", r"\wpp.exe", r"\wpspdf.exe"] {
         if lower_path.ends_with(component) {
