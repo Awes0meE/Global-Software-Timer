@@ -4,6 +4,7 @@ pub mod classifier;
 pub mod commands;
 pub mod domain;
 pub mod foreground;
+pub mod macos_capture;
 pub mod native_icon;
 pub mod process_source;
 pub mod single_instance;
