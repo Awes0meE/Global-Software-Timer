@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-06-12
+Last updated: 2026-06-15
 
 ## Product Decisions
 
@@ -9,6 +9,7 @@ Last updated: 2026-06-12
 - Chinese UI name: 全局软件计时器.
 - v0.1 platform: Windows 10/11 first.
 - Later platform direction: macOS with a more polished native-feeling UI, then mobile companion apps.
+- macOS product direction as of 2026-06-15: use the current Tauri/Rust app only as a disposable native-capture PoC host; the main macOS route remains a SwiftUI/AppKit native rewrite.
 - v0.1 shape: system tray app, background tracking, dashboard on demand.
 - UI direction: dark Steam-like software library, not a marketing landing page.
 - Default Chinese duration format: decimal hours with one fractional digit, for example `8.3小时` or `0.7小时`. The 2026-06-06 duration-format setting adds an unreleased optional concrete-minute display such as `8小时35分钟`.
@@ -35,6 +36,9 @@ Last updated: 2026-06-12
 - App settings are stored locally in the existing SQLite `app_settings` table, including `window.close_behavior`, `startup.autostart_enabled`, and the unreleased `ui.duration_format` display preference.
 - Long-term direction: record both runtime and active usage, with foreground/window-level features only as explicit opt-in.
 - Permissions: v0.1.3 runs as a normal user-space app and does not request administrator permission by default, including for startup at login.
+- macOS native capture PoC added a Swift helper under `src-tauri/native/macos/MacCaptureProbe.swift`, Rust serde/adapters in `src-tauri/src/macos_capture.rs`, macOS platform process/foreground/activity sources, icon data URL seeding, and `debug_macos_native_snapshot` for local inspection.
+- macOS PoC feasibility report: `docs/superpowers/reports/2026-06-15-macos-native-capture-poc-feasibility.md`.
+- macOS PoC open validation item: synthetic keyboard and scroll events did not reset HID idle time in automation; physical keyboard/mouse reset behavior still needs a human-device validation pass before a polished SwiftUI rewrite.
 
 ## Privacy Decisions
 
@@ -70,6 +74,10 @@ Last updated: 2026-06-12
 - Duration-format setting spec and implementation plan committed:
   - `docs/superpowers/specs/2026-06-06-duration-format-setting-design.md`
   - `docs/superpowers/plans/2026-06-12-duration-format-setting.md`
+- macOS native capture PoC spec, implementation plan, and feasibility report committed:
+  - `docs/superpowers/specs/2026-06-15-macos-poc-design.md`
+  - `docs/superpowers/plans/2026-06-15-macos-native-capture-poc.md`
+  - `docs/superpowers/reports/2026-06-15-macos-native-capture-poc-feasibility.md`
 - v0.1.3 software-page implementation was merged into `main` through PR #10 on 2026-06-05.
 - For future development/release checkpoints, update the app's bottom-left sidebar version display as a default final step after feature work and verification.
 - Karpathy Guidelines skill is already installed at `C:\Users\123\.codex\skills\karpathy-guidelines`.
