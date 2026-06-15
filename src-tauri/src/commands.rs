@@ -1,5 +1,6 @@
 use crate::app_state::AppState;
 use crate::domain::{AppRuntimeStatus, AppUsageSummary, SoftwarePageRow};
+use crate::macos_capture::MacCaptureOutput;
 use crate::native_icon::native_icon_data_url_for_path;
 use crate::storage::{Store, StoreError};
 use chrono::{DateTime, Local, TimeZone, Utc};
@@ -165,6 +166,21 @@ pub fn run_tracker_scan_once(state: State<'_, AppState>) -> Result<(), String> {
         .scan_once()
         .map(|_| ())
         .map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+pub fn debug_macos_native_snapshot() -> Result<Option<MacCaptureOutput>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        return crate::macos_capture::capture_once()
+            .map(Some)
+            .map_err(|error| error.to_string());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(None)
+    }
 }
 
 #[tauri::command]

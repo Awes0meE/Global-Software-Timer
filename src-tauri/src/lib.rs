@@ -56,6 +56,7 @@ pub fn run() {
             commands::get_dashboard_summary,
             commands::get_software_page_summary,
             commands::run_tracker_scan_once,
+            commands::debug_macos_native_snapshot,
             commands::add_focused_software_identities,
             commands::remove_focused_software_identity,
             commands::add_hidden_software_identities,
