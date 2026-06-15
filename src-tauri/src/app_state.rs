@@ -1,10 +1,10 @@
-use crate::process_source::SysinfoProcessSource;
+use crate::process_source::PlatformProcessSource;
 use crate::storage::Store;
 use crate::tracker::Tracker;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-pub type SharedTracker = Arc<Mutex<Tracker<SysinfoProcessSource>>>;
+pub type SharedTracker = Arc<Mutex<Tracker<PlatformProcessSource>>>;
 
 pub struct AppState {
     pub db_path: PathBuf,
@@ -16,7 +16,7 @@ impl AppState {
         let store = Store::open(&db_path)?;
         store.migrate()?;
         store.recover_open_sessions()?;
-        let tracker = Tracker::new(store, SysinfoProcessSource::new());
+        let tracker = Tracker::new(store, PlatformProcessSource::new());
         Ok(Self {
             db_path,
             tracker: Arc::new(Mutex::new(tracker)),

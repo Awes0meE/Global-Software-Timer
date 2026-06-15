@@ -1,6 +1,9 @@
 use crate::process_source::ProcessSnapshot;
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::process::Command;
 use std::time::Duration;
+use thiserror::Error;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -24,8 +27,45 @@ pub struct MacNativeAppSnapshot {
     pub has_visible_window: bool,
 }
 
+#[derive(Debug, Error)]
+pub enum MacCaptureError {
+    #[error("macOS capture helper is unavailable")]
+    HelperUnavailable,
+    #[error("macOS capture helper failed: {0}")]
+    HelperFailed(String),
+    #[error("macOS capture helper output was invalid: {0}")]
+    InvalidOutput(#[from] serde_json::Error),
+    #[error("macOS capture helper could not be launched: {0}")]
+    Io(#[from] std::io::Error),
+}
+
+pub type MacCaptureResult<T> = Result<T, MacCaptureError>;
+
 pub fn parse_capture_output(stdout: &str) -> Result<MacCaptureOutput, serde_json::Error> {
     serde_json::from_str(stdout)
+}
+
+#[cfg(target_os = "macos")]
+fn helper_path() -> Option<PathBuf> {
+    option_env!("GST_MACOS_CAPTURE_HELPER").map(PathBuf::from)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn helper_path() -> Option<PathBuf> {
+    None
+}
+
+pub fn capture_once() -> MacCaptureResult<MacCaptureOutput> {
+    let helper = helper_path().ok_or(MacCaptureError::HelperUnavailable)?;
+    let output = Command::new(helper).output()?;
+    if !output.status.success() {
+        return Err(MacCaptureError::HelperFailed(
+            String::from_utf8_lossy(&output.stderr).trim().to_string(),
+        ));
+    }
+
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    parse_capture_output(&stdout).map_err(MacCaptureError::from)
 }
 
 pub fn process_snapshots_from_capture(capture: &MacCaptureOutput) -> Vec<ProcessSnapshot> {
@@ -57,6 +97,15 @@ pub fn idle_duration_from_capture(capture: &MacCaptureOutput) -> Duration {
         Duration::from_millis((capture.idle_seconds * 1000.0).round() as u64)
     } else {
         Duration::ZERO
+    }
+}
+
+pub fn icon_data_url_from_base64(icon_png_base64: Option<&str>) -> Option<String> {
+    let icon = icon_png_base64?.trim();
+    if icon.is_empty() {
+        None
+    } else {
+        Some(format!("data:image/png;base64,{icon}"))
     }
 }
 
@@ -148,5 +197,15 @@ mod tests {
         capture.idle_seconds = f64::NAN;
 
         assert_eq!(idle_duration_from_capture(&capture), Duration::ZERO);
+    }
+
+    #[test]
+    fn builds_icon_data_url_from_base64() {
+        assert_eq!(
+            icon_data_url_from_base64(Some("aWNvbg==")).as_deref(),
+            Some("data:image/png;base64,aWNvbg==")
+        );
+        assert_eq!(icon_data_url_from_base64(Some("   ")), None);
+        assert_eq!(icon_data_url_from_base64(None), None);
     }
 }

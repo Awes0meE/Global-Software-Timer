@@ -34,6 +34,70 @@ impl Default for SysinfoProcessSource {
     }
 }
 
+pub enum PlatformProcessSource {
+    Sysinfo(SysinfoProcessSource),
+    #[cfg(target_os = "macos")]
+    Mac(MacProcessSource),
+}
+
+impl PlatformProcessSource {
+    pub fn new() -> Self {
+        #[cfg(target_os = "macos")]
+        {
+            return Self::Mac(MacProcessSource);
+        }
+
+        #[cfg(not(target_os = "macos"))]
+        {
+            Self::Sysinfo(SysinfoProcessSource::new())
+        }
+    }
+}
+
+impl Default for PlatformProcessSource {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ProcessSource for PlatformProcessSource {
+    fn snapshot(&mut self) -> Vec<ProcessSnapshot> {
+        match self {
+            Self::Sysinfo(source) => source.snapshot(),
+            #[cfg(target_os = "macos")]
+            Self::Mac(source) => source.snapshot(),
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub struct MacProcessSource;
+
+#[cfg(target_os = "macos")]
+impl ProcessSource for MacProcessSource {
+    fn snapshot(&mut self) -> Vec<ProcessSnapshot> {
+        match crate::macos_capture::capture_once() {
+            Ok(capture) => {
+                for app in &capture.apps {
+                    if let Some(icon_data_url) = crate::macos_capture::icon_data_url_from_base64(
+                        app.icon_png_base64.as_deref(),
+                    ) {
+                        crate::native_icon::remember_native_icon_data_url_for_path(
+                            &app.executable_path,
+                            icon_data_url,
+                        );
+                    }
+                }
+                crate::macos_capture::process_snapshots_from_capture(&capture)
+            }
+            Err(error) => {
+                eprintln!("macOS capture failed: {error}");
+                Vec::new()
+            }
+        }
+    }
+}
+
 impl ProcessSource for SysinfoProcessSource {
     fn snapshot(&mut self) -> Vec<ProcessSnapshot> {
         self.system.refresh_processes_specifics(

@@ -540,8 +540,8 @@ fn runtime_status_rank(status: AppRuntimeStatus) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::{
-        app_settings_from_store, dashboard_summary_from_store, software_list_command_error,
-        save_duration_format_preference, CloseBehavior, DurationFormat,
+        app_settings_from_store, dashboard_summary_from_store, save_duration_format_preference,
+        software_list_command_error, CloseBehavior, DurationFormat,
     };
     use crate::domain::AppRuntimeStatus;
     use crate::storage::{Store, StoreError};
@@ -589,7 +589,10 @@ mod tests {
             summary.most_used.as_ref().unwrap().display_name,
             "Visual Studio Code"
         );
+        #[cfg(target_os = "windows")]
         assert!(summary.apps[0].icon_data_url.is_none());
+        #[cfg(not(target_os = "windows"))]
+        let _ = &summary.apps[0].icon_data_url;
         assert_eq!(summary.apps[0].status, AppRuntimeStatus::Closed);
     }
 

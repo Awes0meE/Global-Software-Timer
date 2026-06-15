@@ -42,6 +42,18 @@ pub fn native_icon_data_url_for_path(executable_path: &str) -> Option<String> {
     icon
 }
 
+pub fn remember_native_icon_data_url_for_path(executable_path: &str, icon_data_url: String) {
+    let key = executable_path.trim();
+    if key.is_empty() || !icon_data_url.starts_with("data:image/png;base64,") {
+        return;
+    }
+
+    let cache = ICON_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(mut icons) = cache.lock() {
+        icons.insert(key.to_string(), Some(icon_data_url));
+    }
+}
+
 fn icon_lookup_steps_for_path(path: &Path) -> Vec<IconLookupStep> {
     let mut steps = vec![
         IconLookupStep::DirectImageFile(path.to_path_buf()),

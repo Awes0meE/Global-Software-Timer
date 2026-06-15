@@ -11,6 +11,30 @@ pub trait ActivitySource: Send {
 #[derive(Debug, Default)]
 pub struct WindowsActivitySource;
 
+#[derive(Debug, Default)]
+pub struct PlatformActivitySource;
+
+impl ActivitySource for PlatformActivitySource {
+    fn idle_duration(&self) -> Duration {
+        #[cfg(target_os = "macos")]
+        {
+            return crate::macos_capture::capture_once()
+                .map(|capture| crate::macos_capture::idle_duration_from_capture(&capture))
+                .unwrap_or(Duration::ZERO);
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            return WindowsActivitySource.idle_duration();
+        }
+
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            Duration::ZERO
+        }
+    }
+}
+
 fn idle_duration_from_ticks(now_ticks: u64, last_input_ticks: u32) -> Duration {
     let now_ticks = now_ticks as u32;
     Duration::from_millis(u64::from(now_ticks.wrapping_sub(last_input_ticks)))

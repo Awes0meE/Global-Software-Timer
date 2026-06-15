@@ -73,7 +73,7 @@ pub fn run() {
 
 fn start_background_scan_loop(tracker: SharedTracker) {
     std::thread::spawn(move || {
-        let activity_source = activity::WindowsActivitySource;
+        let activity_source = activity::PlatformActivitySource;
         let mut last_tick = Instant::now();
         loop {
             std::thread::sleep(TRACKER_SCAN_INTERVAL);
@@ -82,7 +82,7 @@ fn start_background_scan_loop(tracker: SharedTracker) {
 
             match tracker.lock() {
                 Ok(mut tracker) => {
-                    let foreground_source = foreground::WindowsForegroundWindowSource;
+                    let foreground_source = foreground::PlatformForegroundWindowSource;
                     if let Err(error) = tracker::run_tracker_tick_with_foreground(
                         &mut tracker,
                         &activity_source,
