@@ -927,12 +927,15 @@ describe("achievements heatmap ink", () => {
   });
 
   // Any stylesheet, any at-rule: a cell may only carry the l0 hairline ring (an unblurred inset), never a glow.
+  // v0.5.0: a day button under keyboard focus adds the app's focus ring, var(--focus), and nothing else.
   it("draws no cell with a glow", () => {
     const cellRules = allRules().filter((rule) => rule.selectors.some((selector) => selector.includes(".ach-cell")));
     expect(cellRules.length).toBeGreaterThan(0);
     for (const rule of cellRules) {
       const label = `${rule.atRules.join(" ")} ${rule.selector}`;
-      const shadow = normalize(rule.declarations["box-shadow"] ?? "none");
+      const focusRing = rule.selectors.every((selector) => selector.endsWith(":focus-visible"));
+      const declared = normalize(rule.declarations["box-shadow"] ?? "none");
+      const shadow = focusRing ? declared.replace(/(^|, )var\(--focus\)$/, "") || "none" : declared;
       expect(shadow, label).toMatch(/^(none|inset 0 0 0 1px color-mix\(in srgb, var\(--eink-ink\) \d+%, transparent\))$/);
       expect(rule.declarations.filter, label).toBeUndefined();
       expect(rule.declarations["text-shadow"], label).toBeUndefined();

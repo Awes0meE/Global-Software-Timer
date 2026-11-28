@@ -23,9 +23,15 @@ interface AchievementsPageProps {
   durationFormat?: DurationFormat;
   /** Reports the 包含隐藏软件 switch, for the header's 导出成就 key; null once unmounted. */
   onIncludeHiddenChange?: (includeHidden: boolean | null) => void;
+  /** Opens a heatmap day (YYYY-MM-DD) in the timeline; without it the heatmap's days are not interactive. */
+  onOpenDate?: (date: string) => void;
 }
 
-export function AchievementsPage({ durationFormat = "decimal_hours", onIncludeHiddenChange }: AchievementsPageProps) {
+export function AchievementsPage({
+  durationFormat = "decimal_hours",
+  onIncludeHiddenChange,
+  onOpenDate,
+}: AchievementsPageProps) {
   const [heatmapDays, setHeatmapDays] = useState<HeatmapDays>(90);
   const [includeHidden, setIncludeHidden] = useState(false);
   const [summary, setSummary] = useState<AchievementsSummary | null>(() =>
@@ -103,7 +109,7 @@ export function AchievementsPage({ durationFormat = "decimal_hours", onIncludeHi
             ))}
           </div>
         </div>
-        <ActivityHeatmap summary={summary} durationFormat={durationFormat} />
+        <ActivityHeatmap summary={summary} durationFormat={durationFormat} onOpenDate={onOpenDate} />
       </section>
 
       <div className="ach-scope">

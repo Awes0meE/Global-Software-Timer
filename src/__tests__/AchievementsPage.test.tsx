@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AchievementsSummary, HeatmapDay } from "../api";
 import { AchievementsPage } from "../components/AchievementsPage";
@@ -92,11 +93,14 @@ function monthCaption(label: string): HTMLElement {
   return month.querySelector(".ach-month-caption") as HTMLElement;
 }
 
+/** Renders the page as the app does, with the heatmap's days opening the timeline. */
 async function renderPage(props: Parameters<typeof AchievementsPage>[0] = {}) {
   await act(async () => {
-    render(<AchievementsPage {...props} />);
+    render(<AchievementsPage onOpenDate={() => {}} {...props} />);
   });
 }
+
+const OPENS = "，打开这一天的时间轴";
 
 describe("AchievementsPage", () => {
   it("reads the last 90 days by default and rereads when the range changes", async () => {
@@ -156,21 +160,21 @@ describe("AchievementsPage", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("无法读取成就");
   });
 
-  it("draws one labelled cell per heatmap day inside an image with a data table", async () => {
+  it("draws one labelled cell per heatmap day inside a group with a data table", async () => {
     invoke.mockResolvedValue(summary());
     await renderPage();
 
     const cells = screen.getAllByLabelText(/^\d{4}-\d{2}-\d{2} 活跃/);
     expect(cells).toHaveLength(90);
     // 3 h: 20 + 80 × 3/12.
-    expect(screen.getByLabelText("2026-10-01 活跃 3.0小时")).toHaveAttribute("data-heat", "51");
-    expect(screen.getByLabelText("2026-10-01 活跃 3.0小时")).toHaveStyle({ "--heat": "51%" });
-    expect(screen.getByLabelText("2026-11-21 活跃 2.7小时")).toHaveClass("is-used", "is-today");
-    expect(screen.getByLabelText("2026-11-19 活跃 0.1小时")).toHaveClass("is-used");
-    expect(screen.getByLabelText("2026-11-18 活跃 0.1小时")).toHaveAttribute("data-heat", "0");
-    expect(screen.getByLabelText("2026-11-18 活跃 0.1小时")).toHaveClass("l0");
+    expect(screen.getByLabelText(`2026-10-01 活跃 3.0小时${OPENS}`)).toHaveAttribute("data-heat", "51");
+    expect(screen.getByLabelText(`2026-10-01 活跃 3.0小时${OPENS}`)).toHaveStyle({ "--heat": "51%" });
+    expect(screen.getByLabelText(`2026-11-21 活跃 2.7小时${OPENS}`)).toHaveClass("is-used", "is-today");
+    expect(screen.getByLabelText(`2026-11-19 活跃 0.1小时${OPENS}`)).toHaveClass("is-used");
+    expect(screen.getByLabelText(`2026-11-18 活跃 0.1小时${OPENS}`)).toHaveAttribute("data-heat", "0");
+    expect(screen.getByLabelText(`2026-11-18 活跃 0.1小时${OPENS}`)).toHaveClass("l0");
 
-    const chart = screen.getByRole("img", { name: /活跃热力图/ });
+    const chart = screen.getByRole("group", { name: /活跃热力图/ });
     expect(chart).toHaveAccessibleName(/2026-08-24 至 2026-11-21/);
     expect(chart).toHaveAccessibleName(/用过 4 天/);
     const table = screen.getByRole("table", { name: /逐日活跃/ });
@@ -192,8 +196,8 @@ describe("AchievementsPage", () => {
 
     expect(screen.getByLabelText("2026-05-28 无记录")).toHaveClass("is-norecord");
     expect(screen.getByLabelText("2025-11-22 无记录")).toHaveClass("is-norecord");
-    expect(screen.getByLabelText("2026-05-29 活跃 0.2小时")).toHaveClass("is-used");
-    expect(screen.getByLabelText("2026-05-30 活跃 0.0小时")).toHaveClass("l0");
+    expect(screen.getByLabelText(`2026-05-29 活跃 0.2小时${OPENS}`)).toHaveClass("is-used");
+    expect(screen.getByLabelText(`2026-05-30 活跃 0.0小时${OPENS}`)).toHaveClass("l0");
 
     const heatmap = screen.getByRole("region", { name: "活跃热力图" });
     expect(heatmap.querySelector(".ach-legend")).toHaveTextContent("未到无记录");
@@ -202,7 +206,7 @@ describe("AchievementsPage", () => {
     expect(april).not.toHaveTextContent("用过");
     const may = within(heatmap).getByText("5月").closest(".ach-month") as HTMLElement;
     expect(may).toHaveTextContent("用过 1 天");
-    expect(screen.getByRole("img", { name: /活跃热力图/ })).toHaveAccessibleName(/2026-05-29 之前无记录/);
+    expect(screen.getByRole("group", { name: /活跃热力图/ })).toHaveAccessibleName(/2026-05-29 之前无记录/);
     const table = screen.getByRole("table", { name: /逐日活跃/ });
     expect(within(table).getByRole("row", { name: /2026-05-28/ })).toHaveTextContent("无记录");
   });
@@ -227,7 +231,7 @@ describe("AchievementsPage", () => {
 
     expect(screen.getAllByLabelText(/^\d{4}-\d{2}-\d{2} 无记录$/)).toHaveLength(90);
     expect(screen.queryByText(/^用过 \d+ 天/)).not.toBeInTheDocument();
-    expect(screen.getByRole("img", { name: /活跃热力图/ })).toHaveAccessibleName(/还没有记录/);
+    expect(screen.getByRole("group", { name: /活跃热力图/ })).toHaveAccessibleName(/还没有记录/);
   });
 
   it("keeps normal-size cells for 近半年 and wraps its months into two rows", async () => {
@@ -602,8 +606,192 @@ describe("AchievementsPage", () => {
     invoke.mockResolvedValue(summary());
     await renderPage({ durationFormat: "hours_minutes" });
 
-    expect(screen.getByLabelText("2026-11-21 活跃 2小时42分钟")).toBeInTheDocument();
+    expect(screen.getByLabelText(`2026-11-21 活跃 2小时42分钟${OPENS}`)).toBeInTheDocument();
     expect(monthCaption("11月")).toHaveTextContent(/^用过 3 天3小时51分钟$/);
     expect(screen.getByText("225小时 / 500小时")).toBeInTheDocument();
+  });
+});
+
+// v0.5.0: a heatmap day opens that day's timeline (spec 「导航与成就页跳转」).
+describe("ActivityHeatmap jump to the timeline", () => {
+  /** Records begin on 05-29 in a year-long range: 177 days from 05-29 to today. */
+  const yearSummary = () =>
+    summary({
+      heatmap_days: 365,
+      heatmap: heatmapDays(365, { "2026-05-29": 600, "2026-06-02": 2 * H }),
+      longest_streak_start: "2026-05-29",
+      longest_streak_end: "2026-05-29",
+      best_active_day: { date: "2026-06-02", seconds: 2 * H },
+    });
+
+  const dayButton = (date: string) =>
+    within(screen.getByRole("group", { name: /活跃热力图/ })).getByRole("button", { name: new RegExp(`^${date} 活跃`) });
+
+  const tabbable = () =>
+    [...document.querySelectorAll<HTMLElement>(".ach-months button")].filter((cell) => cell.tabIndex === 0);
+
+  function press(key: string) {
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key });
+  }
+
+  it("makes past days with records and today buttons, and leaves every other cell a mark", async () => {
+    invoke.mockResolvedValue(yearSummary());
+    const onOpenDate = vi.fn();
+    await renderPage({ onOpenDate });
+
+    const chart = screen.getByRole("group", { name: /活跃热力图/ });
+    const buttons = within(chart).getAllByRole("button");
+    expect(buttons).toHaveLength(177);
+    for (const button of buttons) {
+      expect(button.tagName).toBe("BUTTON");
+      expect(button).toHaveAttribute("type", "button");
+      expect(button).toHaveClass("ach-cell");
+      expect(button).toHaveAccessibleName(/^\d{4}-\d{2}-\d{2} 活跃 \S+，打开这一天的时间轴$/);
+      expect(button.className).not.toMatch(/is-(future|blank|norecord|outside)/);
+    }
+    expect(dayButton("2026-05-29")).toHaveClass("ach-cell", "is-used");
+    // A recorded day under the streak filter (没用) still has a timeline.
+    expect(dayButton("2026-05-30")).toHaveClass("ach-cell", "l0");
+    expect(dayButton("2026-11-21")).toHaveClass("is-today");
+
+    for (const kind of ["is-future", "is-blank", "is-norecord", "is-outside"]) {
+      const cells = chart.querySelectorAll(`.ach-cell.${kind}`);
+      expect(cells.length, kind).toBeGreaterThan(0);
+      for (const cell of cells) expect(cell.tagName, kind).toBe("I");
+    }
+    expect(screen.getByLabelText("2026-05-28 无记录").tagName).toBe("I");
+
+    fireEvent.click(dayButton("2026-06-02"));
+    expect(onOpenDate).toHaveBeenCalledTimes(1);
+    expect(onOpenDate).toHaveBeenCalledWith("2026-06-02");
+  });
+
+  it("puts only today in the tab order and moves a day with ← / → and a week with ↑ / ↓", async () => {
+    invoke.mockResolvedValue(summary());
+    await renderPage();
+
+    expect(tabbable()).toEqual([dayButton("2026-11-21")]);
+    dayButton("2026-11-21").focus();
+
+    press("ArrowLeft");
+    expect(dayButton("2026-11-20")).toHaveFocus();
+    expect(tabbable()).toEqual([dayButton("2026-11-20")]);
+    press("ArrowUp");
+    expect(dayButton("2026-11-13")).toHaveFocus();
+    press("ArrowDown");
+    expect(dayButton("2026-11-20")).toHaveFocus();
+    // 11-27 is still to come: nothing to open there, so the focus stays.
+    press("ArrowDown");
+    expect(dayButton("2026-11-20")).toHaveFocus();
+    press("ArrowRight");
+    expect(dayButton("2026-11-21")).toHaveFocus();
+    press("ArrowRight");
+    expect(dayButton("2026-11-21")).toHaveFocus();
+    expect(tabbable()).toEqual([dayButton("2026-11-21")]);
+  });
+
+  it("crosses month blocks over their blank cells and stops at the first day of the range", async () => {
+    invoke.mockResolvedValue(summary());
+    await renderPage();
+
+    dayButton("2026-11-21").focus();
+    press("Home");
+    expect(dayButton("2026-08-24")).toHaveFocus();
+    // 08-17 is before the range.
+    press("ArrowUp");
+    expect(dayButton("2026-08-24")).toHaveFocus();
+    press("ArrowLeft");
+    expect(dayButton("2026-08-24")).toHaveFocus();
+
+    dayButton("2026-10-31").focus();
+    press("ArrowRight");
+    expect(dayButton("2026-11-01")).toHaveFocus();
+    press("ArrowUp");
+    expect(dayButton("2026-10-25")).toHaveFocus();
+    press("ArrowDown");
+    expect(dayButton("2026-11-01")).toHaveFocus();
+    press("End");
+    expect(dayButton("2026-11-21")).toHaveFocus();
+  });
+
+  it("never moves onto days before records began", async () => {
+    invoke.mockResolvedValue(yearSummary());
+    await renderPage();
+
+    dayButton("2026-06-02").focus();
+    press("ArrowUp");
+    expect(dayButton("2026-06-02")).toHaveFocus();
+    press("Home");
+    expect(dayButton("2026-05-29")).toHaveFocus();
+    press("ArrowLeft");
+    expect(dayButton("2026-05-29")).toHaveFocus();
+    press("ArrowDown");
+    expect(dayButton("2026-06-05")).toHaveFocus();
+  });
+
+  // ↑ / ↓ land on the cell straight above or below, whichever day starts the week.
+  it.each<WeekStart>([0, 1])("moves a week within the same column when weeks start on getDay() %i", async (weekStart) => {
+    invoke.mockResolvedValue(summary());
+    await act(async () => {
+      render(
+        <WeekStartContext.Provider value={weekStart}>
+          <AchievementsPage onOpenDate={() => {}} />
+        </WeekStartContext.Provider>,
+      );
+    });
+    const column = (cell: HTMLElement) => [...(cell.parentElement as HTMLElement).children].indexOf(cell) % 7;
+
+    // 11-08 is a Sunday: the end of a Monday-first week, the start of a Sunday-first one.
+    dayButton("2026-11-08").focus();
+    press("ArrowDown");
+    expect(dayButton("2026-11-15")).toHaveFocus();
+    expect(column(dayButton("2026-11-15"))).toBe(column(dayButton("2026-11-08")));
+    press("ArrowUp");
+    press("ArrowUp");
+    expect(dayButton("2026-11-01")).toHaveFocus();
+    // Across the month blocks: 10-25 sits in the same weekday column of October.
+    press("ArrowUp");
+    expect(dayButton("2026-10-25")).toHaveFocus();
+    expect(column(dayButton("2026-10-25"))).toBe(column(dayButton("2026-11-01")));
+    expect(column(dayButton("2026-10-25"))).toBe(weekStart === 0 ? 0 : 6);
+  });
+
+  it("opens the focused day with Enter or Space", async () => {
+    invoke.mockResolvedValue(summary());
+    const onOpenDate = vi.fn();
+    await renderPage({ onOpenDate });
+    const user = userEvent.setup();
+
+    dayButton("2026-11-21").focus();
+    await user.keyboard("{ArrowLeft}{Enter}");
+    expect(onOpenDate).toHaveBeenLastCalledWith("2026-11-20");
+    await user.keyboard("{ArrowUp} ");
+    expect(onOpenDate).toHaveBeenLastCalledWith("2026-11-13");
+    expect(onOpenDate).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps every cell a mark inside an image when nothing opens a day", async () => {
+    invoke.mockResolvedValue(summary());
+    await act(async () => {
+      render(<AchievementsPage />);
+    });
+
+    expect(document.querySelectorAll(".ach-months button")).toHaveLength(0);
+    expect(screen.queryByRole("group", { name: /活跃热力图/ })).toBeNull();
+    expect(screen.getByRole("img", { name: /活跃热力图/ })).toBeInTheDocument();
+    expect(screen.getByLabelText("2026-11-21 活跃 2.7小时")).toHaveClass("is-used", "is-today");
+    expect(screen.getByLabelText("2026-11-21 活跃 2.7小时").tagName).toBe("I");
+  });
+
+  // The buttons keep the cells' look: no browser padding, border or fill, and a hand over them.
+  it("resets the day buttons to the cells' boxes and rings the focused one in --focus", () => {
+    const rules = parseRules(allCss()["AchievementsPage.css"]).rules.filter((rule) => rule.atRules.length === 0);
+    const rule = (selector: string) =>
+      Object.assign({}, ...rules.filter((r) => r.selectors.includes(selector)).map((r) => r.declarations));
+    const reset = rule("button.ach-cell");
+    expect(reset).toMatchObject({ appearance: "none", padding: "0", margin: "0", border: "0", cursor: "pointer" });
+    expect(rule("button.ach-cell:focus-visible")["box-shadow"]).toBe("var(--focus)");
+    expect(rule("button.ach-cell.l0:focus-visible")["box-shadow"]).toContain("var(--focus)");
+    expect(rule("button.ach-cell.l0:focus-visible")["box-shadow"]).toContain("inset 0 0 0 1px");
   });
 });
