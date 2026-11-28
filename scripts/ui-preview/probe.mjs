@@ -69,6 +69,7 @@ const PAGE_LABELS = {
   software: "软件",
   background: "后台",
   statistics: "统计",
+  timeline: "时间轴",
   achievements: "成就",
   settings: "设置",
 };

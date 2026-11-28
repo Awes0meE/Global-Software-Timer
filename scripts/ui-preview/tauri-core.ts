@@ -207,12 +207,13 @@ export async function invoke<T>(
   }
 }
 
-// ?page=software|background|statistics|achievements|settings opens that page after the first render;
+// ?page=software|background|statistics|timeline|achievements|settings opens that page after the first render;
 // ?dialog=add opens the add dialog, and ?dialog=restore (with ?page=settings) picks the 从备份恢复 backup.
 const pageLabels: Record<string, string> = {
   software: "软件",
   background: "后台",
   statistics: "统计",
+  timeline: "时间轴",
   achievements: "成就",
   settings: "设置",
 };
