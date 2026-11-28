@@ -91,6 +91,8 @@ export function HelpPopover({ label, title, children, align = "end" }: HelpPopov
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        // Taken: Esc closes the bubble and nothing else (the timeline's 聚光 waits for the next one).
+        event.preventDefault();
         setOpen(false);
       }
     };
