@@ -214,6 +214,10 @@ v0.4.9 additionally includes:
 - Heatmap ink from 30% to full at 10 hours; larger, centred `设置` readings.
 - No new plugin, no new network access.
 
+v0.4.10 additionally includes:
+
+- Hotfix: `migrate()` ensures the in-place `daily_software_runtime_usage` columns (including `tray_seconds`) on every start, not only when building a database from version 0. A column added without a schema bump must be added on this path and tested against a database built by the previous release.
+
 v0.1 excludes:
 
 - macOS implementation.

@@ -1,5 +1,9 @@
 # Changelog
 
+## v0.4.10 - 2026-11-28
+
+- Fix: after updating to v0.4.9 from an earlier version, GST recorded nothing. v0.4.9 added the `tray_seconds` column only when it built a new database, so a database carried over from v0.4.8 or earlier never got it, and every recording step failed on the missing column and was rolled back. GST now adds the column at every start when it is missing, so updating to v0.4.10 makes recording work again. The time between the update to v0.4.9 and the update to v0.4.10 was not recorded and cannot be recovered; everything recorded before it is intact. A new database (a fresh install of v0.4.9) was not affected.
+
 ## v0.4.9 - 2026-11-28
 
 - The `今日分布` bar glows again in the dark theme: each segment has the soft 12 px halo in its own colour that v0.4.1 had removed. The segments were checked pixel by pixel at 125% scaling, with and without GPU drawing: they share the same rows, glow or not, so a bright red segment that looks a little higher than the blue one beside it is an effect of colour on a dark ground. To even that out by eye, the dark theme draws the red and yellow segments (identity colours 2 and 5, wherever they fall in the bar) half a physical pixel lower at 100%, 125%, 150%, 175% and 200% scaling. The light theme stays without glow or nudge, as before.
