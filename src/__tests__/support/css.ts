@@ -11,6 +11,7 @@ import styles from "../../styles.css?raw";
 import achievementsCss from "../../components/AchievementsPage.css?raw";
 import statisticsCss from "../../components/StatisticsPage.css?raw";
 import headerControlsCss from "../../components/HeaderControls.css?raw";
+import timelineTrackCss from "../../components/TimelineTrack.css?raw";
 import { resolveAccent, type AccentPair } from "../../accent";
 import { windowsGlowAlphas, type GlowAlphaPair } from "../../glow";
 import type { AccentId, EinkId } from "../../appearancePresets";
@@ -47,6 +48,7 @@ export function allCss(): Record<string, string> {
     "AchievementsPage.css": achievementsCss,
     "StatisticsPage.css": statisticsCss,
     "HeaderControls.css": headerControlsCss,
+    "TimelineTrack.css": timelineTrackCss,
   };
 }
 

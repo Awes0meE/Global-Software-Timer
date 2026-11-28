@@ -152,7 +152,14 @@ describe("glass and e-ink limits", () => {
 
   // Spec「信号橙与强调色」: signal orange only marks what is happening now.
   it("keeps signal orange on the live lamps", () => {
-    const allowed = [".lamp.is-lit", ".status-badge.running .lamp", ".status-badge.background .lamp", ".pen-lamp"];
+    // The timeline's 此刻 line (v0.5.0 spec「播放头与输入」) is today's live edge.
+    const allowed = [
+      ".lamp.is-lit",
+      ".status-badge.running .lamp",
+      ".status-badge.background .lamp",
+      ".pen-lamp",
+      ".tl-track-now",
+    ];
     const users = selectorsUsing(SIGNAL);
     expect(users.length).toBeGreaterThan(0);
     for (const selector of users) expect(allowed, selector).toContain(selector);
