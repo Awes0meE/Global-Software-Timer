@@ -22,7 +22,7 @@ import type {
   StatisticsSummary,
 } from "../../src/api";
 
-function tile(letter: string, background: string, foreground = "#ffffff"): string {
+export function tile(letter: string, background: string, foreground = "#ffffff"): string {
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="${background}"/><text x="32" y="43" font-family="Segoe UI, Arial" font-size="30" font-weight="700" text-anchor="middle" fill="${foreground}">${letter}</text></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
@@ -32,7 +32,7 @@ function tile(letter: string, background: string, foreground = "#ffffff"): strin
 // ./demo-icons/ (gitignored). Without them the preview falls back to the letter tiles.
 const demoIcons = import.meta.glob<string>("./demo-icons/*.png", { eager: true, query: "?url", import: "default" });
 
-function icon(key: string, fallback: string | null): string | null {
+export function icon(key: string, fallback: string | null): string | null {
   return demoIcons[`./demo-icons/${key}.png`] ?? fallback;
 }
 
@@ -214,7 +214,7 @@ export function backgroundSummary(): BackgroundPageSummary {
 // Every number comes from a fixed-seed hash of the day offset, so a refresh
 // shows the same data. Rules mirror src-tauri/src/statistics.rs.
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 const DATA_START_OFFSET = 176; // recording started 176 days ago
 const SOFTWARE_DETAIL_OFFSET = 156; // per-software detail starts 20 days later
 const STREAK_BREAK_OFFSET = 12; // an unused day, so the current streak is 12 days
@@ -228,7 +228,7 @@ const HEATMAP_DAY_OPTIONS = [90, 180, 365];
 const RANKING_LIMIT = 20;
 
 /** Deterministic value in [0, 1) for a label (FNV-1a hash, mulberry32 mix). */
-function noise(label: string): number {
+export function noise(label: string): number {
   let hash = 2166136261;
   for (let index = 0; index < label.length; index += 1) {
     hash = Math.imul(hash ^ label.charCodeAt(index), 16777619);
@@ -239,12 +239,12 @@ function noise(label: string): number {
 }
 
 /** Day numbers count days since 1970-01-01 for a local calendar date. */
-function todayNumber(): number {
+export function todayNumber(): number {
   const now = new Date();
   return Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / DAY_MS;
 }
 
-function parseDay(value: string): number | null {
+export function parseDay(value: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
   if (!match) return null;
   const [year, month, day] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])];
@@ -254,7 +254,7 @@ function parseDay(value: string): number | null {
 }
 
 // The Date is UTC midnight of the day number, so its ISO date is that calendar day.
-const dateOf = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
+export const dateOf = (day: number) => new Date(day * DAY_MS).toISOString().slice(0, 10);
 const isWeekend = (day: number) => [0, 6].includes((day + 4) % 7); // day 0 was a Thursday
 
 function dayNumbers(first: number, last: number): number[] {
@@ -362,7 +362,7 @@ function softwareDay(model: SoftwareModel, today: number, day: number): { window
 
 const seedByKey = new Map(seeds.map((seed) => [seed.key, seed]));
 
-function identity(key: string) {
+export function identity(key: string) {
   const seed = seedByKey.get(key);
   return { identity_key: key, display_name: seed?.name ?? key, icon_url: seed?.icon ?? null };
 }
@@ -843,11 +843,11 @@ const CALENDAR_START = Date.UTC(2026, 8, 3) / DAY_MS;
 // imports @tauri-apps/api/core, which is this preview mock, so a value import would be circular.
 const DAY_INVALID_DATE = "day_invalid_date";
 
-function calendarStart(today: number): number {
+export function calendarStart(today: number): number {
   return Math.min(CALENDAR_START, today);
 }
 
-function calendarDay(today: number, day: number): { recorded: number; active: number } | null {
+export function calendarDay(today: number, day: number): { recorded: number; active: number } | null {
   if (day < calendarStart(today) || day > today) return null;
   if (day === today) {
     const share = dayScale();

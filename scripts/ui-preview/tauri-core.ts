@@ -20,6 +20,7 @@ import {
   withStressMilestones,
 } from "./mock-data";
 import { exportCommand, saveBinaryExport } from "./mock-exports";
+import { timelineSummary } from "./mock-timeline";
 
 const params = new URLSearchParams(window.location.search);
 const empty = params.has("empty");
@@ -69,6 +70,8 @@ let holdStartPage = params.has("startpage");
 // shown value changes on every poll and the readout ghost can be seen. Ignored with ?empty.
 const tick = params.has("tick") && !empty;
 let dashboardCalls = 0;
+// ?stress: today's timeline is 5000 rows, for performance checks only. Ignored with ?empty.
+const stressTimeline = params.has("stress") && !empty;
 // ?milestones=30: pads the 成就海报 list to the approved 30-row stress frame (picker-30). Ignored with ?empty.
 const stressMilestones = params.get("milestones") === "30" && !empty;
 
@@ -140,6 +143,8 @@ export async function invoke<T>(
       const heatmapDays = args.heatmapDays as HeatmapDays;
       return (empty ? emptyAchievementsSummary(heatmapDays) : achievementsSummary(heatmapDays, args.includeHidden === true, hidden)) as T;
     }
+    case "get_timeline_summary":
+      return timelineSummary(args.date, args.includeHidden === true, hidden, { empty, stress: stressTimeline }) as T;
     case "add_focused_software_identities":
       keys.forEach((item) => focused.add(item));
       return undefined as T;
