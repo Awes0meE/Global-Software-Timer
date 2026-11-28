@@ -18,7 +18,7 @@ import {
   type Blank,
   type TimelineDay,
 } from "../timeline/model";
-import type { TimelineSegmentDto, TimelineSummary } from "../timeline/types";
+import type { TimelineDayStatus, TimelineSegment as TimelineSegmentDto, TimelineStartReason, TimelineSummary } from "../api";
 
 // Hand-built fixtures, not real usage records. Instants are built from local wall-clock times so the readout
 // texts (local 24-hour clocks) hold in any time zone without a DST change on 2026-11-27.
@@ -35,7 +35,7 @@ interface SegmentSpec {
   seconds?: number;
   key: string | null;
   active?: boolean;
-  reason?: string;
+  reason?: TimelineStartReason;
   hidden?: boolean;
 }
 
@@ -98,7 +98,7 @@ function summary(options: {
   segments?: SegmentSpec[];
   running?: RunningSpec[];
   names?: Record<string, string>;
-  status?: string;
+  status?: TimelineDayStatus;
   generatedAt?: number;
   collectionStartedAt?: number | null;
   dayStart?: number;
@@ -424,7 +424,7 @@ describe("ledgerForWindow", () => {
   });
 
   it("counts 切换进入 only for focus_changed", () => {
-    const reasons = ["activity_changed", "tracker_started", "scan_gap", "clock_rollback", "day_changed"];
+    const reasons: TimelineStartReason[] = ["activity_changed", "tracker_started", "scan_gap", "clock_rollback", "day_changed"];
     const day = parseTimeline(
       summary({
         segments: [

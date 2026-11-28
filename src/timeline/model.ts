@@ -6,7 +6,7 @@
  */
 import { formatClock } from "../i18n";
 import type { DayBounds, Viewport } from "./geometry";
-import type { TimelineSummary } from "./types";
+import type { TimelineSummary } from "../api";
 
 export type DayStatus = "before_collection" | "collection_started" | "collected";
 
