@@ -311,6 +311,8 @@ describe("glass and e-ink limits", () => {
       // The calendar popover restates the .glass-pop lift over .paper (its surface is the e-ink paper).
       ".glass-pop.hk-cal-pop",
       ".toast",
+      // The timeline's 「这一刻」 card floats over the track (v0.5.0 spec R4).
+      ".tl-dock",
     ];
     const users = selectorsUsing(SHADE);
     expect(users.length).toBeGreaterThan(0);

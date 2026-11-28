@@ -1,0 +1,139 @@
+/* 「这一刻」 (v0.5.0): an opaque card in the track's dock row (84px), over the playhead. It follows
+   --tl-playhead-x, which the track keeps current every frame, and is clamped inside the plot by its own measured
+   width (--tl-dock-w). */
+.tl-dock {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: 84px;
+  padding: 4px 12px;
+  border-radius: var(--radius-key);
+  background: var(--glass-solid);
+  box-shadow: 0 6px 18px var(--shade), inset 0 0 0 1px var(--edge);
+  transform: translateX(
+    clamp(
+      0px,
+      calc(var(--tl-playhead-x, 0px) - var(--tl-dock-w, 0px) / 2),
+      calc(var(--tl-plot-width, 0px) - var(--tl-dock-w, 0px))
+    )
+  );
+}
+
+.tl-dock-icons {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  height: 42px;
+  padding-bottom: 2px;
+  box-sizing: border-box;
+}
+
+.tl-dock-item {
+  --tl-dock-opacity: 1;
+  --tl-dock-dim: 1;
+  flex: none;
+  display: inline-flex;
+  transform-origin: left bottom;
+}
+
+.tl-dock-item .software-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  opacity: calc(var(--tl-dock-opacity) * var(--tl-dock-dim));
+  transition:
+    opacity calc(280ms * var(--motion-scale)) var(--ease),
+    box-shadow calc(280ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-dock-item .default-mark {
+  font-size: 11px;
+}
+
+.tl-dock-item.is-window .software-icon,
+.tl-dock-item.is-running .software-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+}
+
+.tl-dock-item.is-window,
+.tl-dock-item.is-running {
+  --tl-dock-opacity: 0.95;
+}
+
+.tl-dock-item.is-background {
+  --tl-dock-opacity: 0.5;
+}
+
+/* The focused software: its identity colour as an outline and a soft glow, all round (no single-side bar). */
+.tl-dock-item.is-focus .software-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  box-shadow:
+    0 0 0 2px var(--tl-dock-color),
+    0 0 14px 2px color-mix(in srgb, var(--tl-dock-color) 55%, transparent);
+}
+
+.tl-dock-item.is-focus .default-mark {
+  font-size: 15px;
+}
+
+.tl-dock-item.is-idle {
+  --tl-dock-opacity: 0.5;
+}
+
+.tl-dock-item.is-dimmed {
+  --tl-dock-dim: 0.25;
+}
+
+.tl-dock-item.is-dimmed .software-icon {
+  transition-duration: calc(180ms * var(--motion-scale));
+}
+
+.tl-dock-more {
+  flex: none;
+  align-self: center;
+  margin-left: 2px;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+.tl-dock-name,
+.tl-dock-meta {
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tl-dock-name {
+  margin-top: 2px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.tl-dock-meta {
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 15px;
+}
+
+/* Nothing runs (还没到, a blank with nothing running): the two lines alone, a shorter card. */
+.tl-dock-icons:empty {
+  display: none;
+}
+
+.tl-dock:has(.tl-dock-icons:empty) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  height: auto;
+  min-height: 48px;
+}
