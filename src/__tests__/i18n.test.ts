@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatDurationPartsZh, formatDurationZh } from "../i18n";
+import { formatClock, formatDurationPartsZh, formatDurationZh } from "../i18n";
 
 describe("formatDurationZh", () => {
   it("formats durations as decimal hours with one fractional digit", () => {
@@ -46,5 +46,23 @@ describe("formatDurationPartsZh", () => {
         expect(joined).toBe(formatDurationZh(seconds, format));
       }
     }
+  });
+});
+
+describe("formatClock", () => {
+  it("formats a local 24-hour clock with or without seconds", () => {
+    const afternoon = new Date(2026, 10, 22, 14, 32, 5, 900);
+    expect(formatClock(afternoon, false)).toBe("14:32");
+    expect(formatClock(afternoon, true)).toBe("14:32:05");
+  });
+
+  it("pads single digits and keeps midnight as 00:00", () => {
+    expect(formatClock(new Date(2026, 10, 22, 0, 0, 0), false)).toBe("00:00");
+    expect(formatClock(new Date(2026, 10, 22, 9, 5, 7), true)).toBe("09:05:07");
+    expect(formatClock(new Date(2026, 10, 22, 23, 59, 59, 999), true)).toBe("23:59:59");
+  });
+
+  it("accepts epoch milliseconds", () => {
+    expect(formatClock(new Date(2026, 10, 22, 7, 8, 9).getTime(), true)).toBe("07:08:09");
   });
 });

@@ -58,3 +58,12 @@ export function formatDurationZh(
     .map((part) => `${part.value}${part.unit}`)
     .join("");
 }
+
+const pad2 = (value: number) => String(value).padStart(2, "0");
+
+/** A local 24-hour clock, `HH:MM` or `HH:MM:SS`; seconds are truncated, never rounded up. */
+export function formatClock(date: Date | number, withSeconds: boolean): string {
+  const value = typeof date === "number" ? new Date(date) : date;
+  const clock = `${pad2(value.getHours())}:${pad2(value.getMinutes())}`;
+  return withSeconds ? `${clock}:${pad2(value.getSeconds())}` : clock;
+}
