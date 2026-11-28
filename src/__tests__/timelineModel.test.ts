@@ -4,6 +4,7 @@ import {
   dockAt,
   formatReadoutClock,
   initialPlayhead,
+  isEmptyDay,
   lanesForView,
   ledgerForWindow,
   longestActiveBlocks,
@@ -828,6 +829,19 @@ describe("initialPlayhead", () => {
     );
     expect(initialPlayhead(before)).toBe(at(12));
     expect(initialPlayhead(parseTimeline(summary({})))).toBe(at(0));
+  });
+});
+
+describe("isEmptyDay", () => {
+  it("is a day with neither segments nor running software", () => {
+    expect(isEmptyDay(parseTimeline(summary({})))).toBe(true);
+    expect(isEmptyDay(mainDay())).toBe(false);
+    const runningOnly = parseTimeline(
+      summary({ status: "before_collection", running: [{ key: "app:p", intervals: [[at(9), at(12)]] }] }),
+    );
+    expect(isEmptyDay(runningOnly)).toBe(false);
+    const desktopOnly = parseTimeline(summary({ segments: [{ start: at(9), end: at(10), key: null }] }));
+    expect(isEmptyDay(desktopOnly)).toBe(false);
   });
 });
 

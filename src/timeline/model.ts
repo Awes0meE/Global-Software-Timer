@@ -274,6 +274,11 @@ export function parseTimeline(raw: TimelineSummary): TimelineDay {
   };
 }
 
+/** A day without any record (no segments and nothing running): the page shows 这一天没有记录. */
+export function isEmptyDay(day: TimelineDay): boolean {
+  return day.segments.length === 0 && day.running.size === 0;
+}
+
 const nameOf = (day: TimelineDay, key: string) => day.software.get(key)?.name ?? key;
 
 // ---------------------------------------------------------------------------------------------------------------

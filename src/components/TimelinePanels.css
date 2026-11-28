@@ -1,0 +1,167 @@
+/* 全天轨迹 and 视窗台账 (v0.5.0). The track's own rows are in TimelineTrack.css, the dock in TimelineDock.css. */
+
+/* ---- 全天轨迹 ---- */
+.tl-day-panel .panel-head {
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+
+.tl-day-summary {
+  overflow: hidden;
+  min-width: 0;
+  margin-left: 6px;
+  color: var(--ink-2);
+  font-size: 13px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Same look as the 统计 page's switch (.stats-hidden-toggle). */
+.tl-hidden-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  color: var(--ink-2);
+  font-size: var(--type-small);
+  white-space: nowrap;
+}
+
+.tl-day-body {
+  padding: 0 18px 14px;
+}
+
+.tl-day-empty {
+  padding: 48px 18px 56px;
+}
+
+/* ---- 视窗台账 ---- */
+.tl-ledger .panel-head .panel-count {
+  margin-left: auto;
+}
+
+.tl-ledger-table {
+  width: 100%;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  table-layout: fixed;
+}
+
+.tl-ledger-table :is(th, td) {
+  padding: 0 10px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.tl-ledger-table :is(th, td):first-child {
+  padding-left: 18px;
+  text-align: left;
+}
+
+.tl-ledger-table :is(th, td):last-child {
+  padding-right: 18px;
+}
+
+.tl-ledger-table th {
+  height: 28px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.tl-ledger-table th:not(:first-child) {
+  width: 15%;
+}
+
+.tl-ledger-table.is-run-only th:not(:first-child) {
+  width: 24%;
+}
+
+.tl-ledger-table td {
+  height: 36px;
+  border-top: 1px solid var(--rule);
+  font-size: 14px;
+}
+
+.tl-ledger-table tbody tr {
+  cursor: pointer;
+  transition: background-color calc(180ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-ledger-table tbody tr:hover {
+  --muted: var(--ink-2);
+  background: var(--chip);
+}
+
+.tl-ledger-table tbody tr.is-spotlit {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.tl-ledger-dim {
+  color: var(--ink-2);
+}
+
+.tl-ledger-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.tl-ledger-name .software-icon-sm {
+  width: 22px;
+  height: 22px;
+}
+
+.tl-ledger-name .default-mark {
+  font-size: 12px;
+}
+
+.tl-swatch {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--tl-swatch);
+}
+
+/* The row is the control; its name is the button that carries aria-pressed for the keyboard. */
+.tl-ledger-name button {
+  overflow: hidden;
+  min-width: 0;
+  padding: 2px 4px;
+  margin: -2px -4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tl-ledger-name button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus);
+}
+
+.tl-ledger-empty {
+  padding: 20px 18px;
+}
+
+.tl-ledger-foot {
+  display: grid;
+  gap: 4px;
+  padding: 10px 18px 14px;
+  border-top: 1px solid var(--rule);
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.tl-ledger-foot p {
+  margin: 0;
+}
