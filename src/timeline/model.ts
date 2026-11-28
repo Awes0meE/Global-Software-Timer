@@ -709,9 +709,30 @@ export interface DockState {
  * Today, between the last tick and `generated_at` (at most one tracker gap), read the last recorded instant so
  * the playhead at 此刻 shows what is running rather than a sliver of blank.
  */
+const recordedEnds = new WeakMap<TimelineDay, number>();
+
+/** The last instant anything was recorded on the day: the end of the last segment or of the last run. */
+function lastRecordedEnd(day: TimelineDay): number {
+  let end = recordedEnds.get(day);
+  if (end === undefined) {
+    end = day.segmentMaxEnd[day.segmentMaxEnd.length - 1] ?? -Infinity;
+    for (const entry of day.running.values()) {
+      for (const span of entry.run) end = Math.max(end, span.end);
+    }
+    recordedEnds.set(day, end);
+  }
+  return end;
+}
+
+/**
+ * The instant the dock reads for t. Intervals are [start, end), so on the day's last recorded instant (a past day's
+ * initial playhead) nothing would be running; read the millisecond before. Today, the few seconds between the last
+ * tick and 此刻 read the last tick.
+ */
 function liveInstant(day: TimelineDay, t: number): number {
+  if (!day.isToday) return t === lastRecordedEnd(day) ? t - 1 : t;
   const lastEnd = day.segmentMaxEnd[day.segmentMaxEnd.length - 1];
-  if (!day.isToday || lastEnd === undefined) return t;
+  if (lastEnd === undefined) return t;
   const live = day.generatedAt - lastEnd <= LIVE_EDGE_MS && t >= lastEnd && t <= day.generatedAt;
   return live ? lastEnd - 1 : t;
 }
@@ -787,7 +808,7 @@ function computeDock(day: TimelineDay, t: number): DockState {
   }
 
   if (t < day.segmentsFrom) {
-    const running = runningItems(day, t, null, false);
+    const running = runningItems(day, liveInstant(day, t), null, false);
     const line1 =
       day.status === "before_collection" ? "这一天还没有逐段记录" : `逐段记录从 ${collectionStartLabel(day)} 开始`;
     return { status: "before_segments", ...running, line1, line2: `运行 ${running.runningCount} 个` };

@@ -938,3 +938,28 @@ describe("review fixes", () => {
     expect(rows.reduce((sum, row) => sum + row.activeSeconds, 0) + desktopActive).toBe(active);
   });
 });
+
+describe("the dock on a past day's last instant", () => {
+  // Built inside each test, with the day's end: an earlier test changes TZ, and `at` reads the zone when called.
+  const runningSpecs = (): RunningSpec[] => [
+    { key: "app:a", intervals: [[at(20), at(22)]], windows: [[at(20), at(22)]] },
+    { key: "app:b", intervals: [[at(20), at(22)]] },
+  ];
+
+  it("still counts what ran up to the end of the last segment", () => {
+    const day = parseTimeline(
+      summary({ segments: [{ start: at(20), end: at(22), key: "app:a", reason: "tracker_started" }], running: runningSpecs(), dayEnd: at(24) }),
+    );
+    const dock = dockAt(day, initialPlayhead(day));
+    expect(initialPlayhead(day)).toBe(at(22));
+    expect(dock.runningCount).toBe(2);
+    expect(dock.windowCount).toBe(1);
+  });
+
+  it("still counts what ran up to the end of the last run before collection", () => {
+    const day = parseTimeline(summary({ status: "before_collection", collectionStartedAt: null, running: runningSpecs(), dayEnd: at(24) }),
+    );
+    const dock = dockAt(day, initialPlayhead(day));
+    expect(dock.line2).toBe("运行 2 个");
+  });
+});
