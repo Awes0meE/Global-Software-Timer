@@ -38,7 +38,11 @@ import "./TimelineTrack.css";
 export interface TimelineTrackProps {
   /** The parsed day (`parseTimeline`). A new object for the same date (a refresh) keeps the view as it is drawn. */
   day: TimelineDay;
-  /** The visible window, controlled; changes from outside (presets) are eased in, like the wheel's. */
+  /**
+   * The visible window, controlled; changes from outside (presets) are eased in, like the wheel's. Apply every
+   * `onViewChange` to this prop synchronously (set state, no throttling or debouncing): the track draws and
+   * zooms from it. Throttle derived work instead (the ledger, at most once per frame).
+   */
   view: Viewport;
   onViewChange: (view: Viewport) => void;
   /** Epoch ms, controlled. */
@@ -78,6 +82,9 @@ const AFTERGLOW_MS = 300;
 /** Zoom easing: exponential approach with this time constant, about 95% there after 150ms. */
 const ZOOM_TAU_MS = 50;
 const SPOTLIGHT_MS = 180;
+/** Lanes opening when the span drops to 8 hours: each springs out over 320ms, 40ms after the one above. */
+const LANE_SPRING_MS = 320;
+const LANE_STAGGER_MS = 40;
 const DIMMED = 0.25;
 const IDLE_HINT = "停手后的前 5 分钟仍算活跃";
 
@@ -111,6 +118,11 @@ interface Scene {
   /** Set by a drag so its pan is drawn at once instead of eased. */
   immediate: boolean;
   laneKeys: string[];
+  lanesCollapsed: boolean;
+  /** Lanes from index `from` on are springing out of the `+N 个` row since `start` (performance.now()). */
+  laneSpring: { start: number; from: number; count: number } | null;
+  /** Recent playhead instants, for the afterglow's tail. */
+  trail: { at: number; t: number }[];
   spotFrom: string | null;
   spotTo: string | null;
   /** 0 → 1 over the spotlight's fade. */
@@ -161,8 +173,9 @@ export function TimelineTrack({
   spotlightKey = null,
   dock,
 }: TimelineTrackProps) {
-  const target = clampView(view, day);
-  const lanes = lanesForView(day, target);
+  // Kept across pointer moves (which change only the playhead), so the lanes and their labels are not redone.
+  const target = useMemo(() => clampView(view, day), [view.start, view.end, day]);
+  const lanes = useMemo(() => lanesForView(day, target), [day, target]);
   const height = LANES_Y + (lanes.keys.length + (lanes.moreLabel ? 1 : 0)) * LANE_H + BOTTOM_PAD;
   const dayLengthSeconds = Math.round((day.dayEnd - day.dayStart) / 1000);
   const valueText = useMemo(() => {
@@ -194,6 +207,9 @@ export function TimelineTrack({
       shown: target,
       immediate: false,
       laneKeys: lanes.keys,
+      lanesCollapsed: lanes.collapsed,
+      laneSpring: null,
+      trail: [],
       spotFrom: spotlightKey,
       spotTo: spotlightKey,
       spotProgress: 1,
@@ -263,6 +279,10 @@ export function TimelineTrack({
       s.spotProgress = reduced ? 1 : Math.min(1, s.spotProgress + dt / (SPOTLIGHT_MS * motionScale()));
       moving ||= s.spotProgress < 1;
     }
+    if (s.laneSpring) {
+      if (reduced || laneSpringDone(s.laneSpring, performance.now())) s.laneSpring = null;
+      else moving = true;
+    }
     s.lastFrame = moving ? time : 0;
     paint(s);
     placeOverlays();
@@ -281,16 +301,26 @@ export function TimelineTrack({
   useLayoutEffect(() => {
     const s = scene.current!;
     let dirty = false;
+    const newDate = s.day.date !== day.date;
     if (s.day !== day) {
       // Another date jumps; a refresh of the same date keeps the view as it is drawn.
-      if (s.day.date !== day.date) s.shown = target;
+      if (newDate) s.shown = target;
       s.day = day;
       dirty = true;
     }
-    if (s.laneKeys.join("\u0000") !== lanes.keys.join("\u0000")) {
+    if (s.laneKeys !== lanes.keys) {
+      // Crossing into 8 hours or less: the lanes that join spring out of the `+N 个` row, one after another.
+      const from = s.laneKeys.length;
+      if (s.lanesCollapsed && !lanes.collapsed && lanes.keys.length > from && !newDate && !motionReduced()) {
+        s.laneSpring = { start: performance.now(), from, count: lanes.keys.length };
+        springLaneLabels(rootRef.current, from);
+      } else {
+        s.laneSpring = null;
+      }
       s.laneKeys = lanes.keys;
       dirty = true;
     }
+    s.lanesCollapsed = lanes.collapsed;
     if (s.height !== height) {
       s.height = height;
       resizeCanvas(s, canvasRef.current);
@@ -312,18 +342,31 @@ export function TimelineTrack({
     // What is already final is drawn now; easing goes on in frames.
     paint(s);
     placeOverlays();
-    if (!sameView(s.shown, s.target) || s.spotProgress < 1) schedule();
+    if (!sameView(s.shown, s.target) || s.spotProgress < 1 || s.laneSpring) schedule();
   });
 
-  // The playhead and its afterglow.
+  // The playhead and its afterglow: the trail reaches back to where the playhead was ~300ms ago.
+  const trailDate = useRef(day.date);
   useLayoutEffect(() => {
     const s = scene.current!;
     const previous = s.playhead;
     s.playhead = playhead;
     placeOverlays();
     const trail = trailRef.current;
+    if (trailDate.current !== day.date) {
+      // Another day: the playhead jumps to its start position without a trail.
+      trailDate.current = day.date;
+      s.trail = [];
+      trailAnimation.current?.cancel();
+      return;
+    }
     if (!trail || previous === playhead || motionReduced() || typeof trail.animate !== "function") return;
-    const from = timeToX(previous, s.shown, s.width);
+    const now = performance.now();
+    const reach = AFTERGLOW_MS * motionScale();
+    s.trail = s.trail.filter((sample) => now - sample.at <= reach);
+    if (s.trail.length === 0) s.trail.push({ at: now, t: previous });
+    s.trail.push({ at: now, t: playhead });
+    const from = timeToX(s.trail[0].t, s.shown, s.width);
     const to = timeToX(playhead, s.shown, s.width);
     if (Math.abs(to - from) < 1) return;
     trailAnimation.current?.cancel();
@@ -331,11 +374,11 @@ export function TimelineTrack({
     trail.style.width = `${Math.abs(to - from)}px`;
     trail.classList.toggle("is-leftward", to < from);
     trailAnimation.current = trail.animate([{ opacity: 0.6 }, { opacity: 0 }], {
-      duration: AFTERGLOW_MS * motionScale(),
+      duration: reach,
       easing: "ease-out",
       fill: "forwards",
     });
-  }, [playhead]);
+  }, [playhead, day.date]);
 
   // ---- canvas setup: context, size, DPR, colours, fonts, visibility ----------------------------------------
 
@@ -407,6 +450,7 @@ export function TimelineTrack({
     const fonts = document.fonts;
     if (!fonts || !s.palette) {
       s.fontsReady = true;
+      paint(s);
     } else {
       const { fontNum, fontUi } = s.palette;
       Promise.all([fonts.load(`500 11px ${fontNum}`), fonts.load(`400 12px ${fontUi}`)])
@@ -453,10 +497,11 @@ export function TimelineTrack({
     const plot = plotRef.current;
     if (!plot) return;
     // A native listener: React's wheel listener is passive and cannot stop the page from scrolling.
+    // Only over the rows above the lanes: over the lanes (30 and more at 8 hours or less) the page scrolls.
     const onWheel = (event: WheelEvent) => {
+      const { x, y, width } = local(event);
+      if (width <= 0 || y >= LANES_Y) return;
       event.preventDefault();
-      const { x, width } = local(event);
-      if (width <= 0) return;
       const { day: current, target: base } = latest.current;
       const deltaY = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * width : event.deltaY;
       changeView(wheelZoom(base, xToTime(x, base, width), deltaY, current));
@@ -535,6 +580,34 @@ export function TimelineTrack({
 
   // ---- markup --------------------------------------------------------------------------------------------
 
+  const laneLabels = useMemo(
+    () => (
+      <>
+        {lanes.keys.map((key, index) => {
+          const info = day.software.get(key);
+          const name = info?.name ?? key;
+          const dimmed = spotlightKey !== null && key !== spotlightKey;
+          return (
+            <span
+              key={key}
+              className={dimmed ? "tl-lane-label is-dimmed" : "tl-lane-label"}
+              style={{ top: LANES_Y + index * LANE_H, height: LANE_H }}
+            >
+              <SoftwareIcon app={{ display_name: name, icon_url: info?.iconUrl ?? null }} size="sm" />
+              <span>{name}</span>
+            </span>
+          );
+        })}
+        {lanes.moreLabel && (
+          <span className="tl-lane-more" style={{ top: LANES_Y + lanes.keys.length * LANE_H, height: LANE_H }}>
+            {lanes.moreLabel}
+          </span>
+        )}
+      </>
+    ),
+    [lanes, day, spotlightKey],
+  );
+
   return (
     <div
       ref={rootRef}
@@ -562,26 +635,7 @@ export function TimelineTrack({
         <span className="tl-row-label" style={{ top: DOCK_Y, height: 28 }}>
           这一刻
         </span>
-        {lanes.keys.map((key, index) => {
-          const info = day.software.get(key);
-          const name = info?.name ?? key;
-          const dimmed = spotlightKey !== null && key !== spotlightKey;
-          return (
-            <span
-              key={key}
-              className={dimmed ? "tl-lane-label is-dimmed" : "tl-lane-label"}
-              style={{ top: LANES_Y + index * LANE_H, height: LANE_H }}
-            >
-              <SoftwareIcon app={{ display_name: name, icon_url: info?.iconUrl ?? null }} size="sm" />
-              <span>{name}</span>
-            </span>
-          );
-        })}
-        {lanes.moreLabel && (
-          <span className="tl-lane-more" style={{ top: LANES_Y + lanes.keys.length * LANE_H, height: LANE_H }}>
-            {lanes.moreLabel}
-          </span>
-        )}
+        {laneLabels}
       </div>
       <div
         ref={plotRef}
@@ -619,6 +673,53 @@ function hintAt(day: TimelineDay, t: number): string | null {
   const segment = segmentAt(day, t);
   if (segment) return !segment.isActive && (segment.focusKey !== null || segment.focusHidden) ? IDLE_HINT : null;
   return blanksForDay(day).find((blank) => blank.start <= t && t < blank.end)?.hint ?? null;
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The lanes' spring
+
+/** 0 → 1 with a small overshoot (back-out). */
+function springOut(p: number): number {
+  const c1 = 1.2;
+  const q = p - 1;
+  return 1 + (c1 + 1) * q ** 3 + c1 * q ** 2;
+}
+
+/** How far lane `index` is through its spring, 0–1 (1 for lanes that were already there). */
+function laneProgress(spring: Scene["laneSpring"], index: number, now: number): number {
+  if (!spring || index < spring.from) return 1;
+  const scale = motionScale();
+  const p = (now - spring.start - (index - spring.from) * LANE_STAGGER_MS * scale) / (LANE_SPRING_MS * scale);
+  return Math.min(Math.max(p, 0), 1);
+}
+
+function laneSpringDone(spring: NonNullable<Scene["laneSpring"]>, now: number): boolean {
+  return laneProgress(spring, spring.count - 1, now) >= 1;
+}
+
+/** A springing lane's lift (px, from the `+N 个` row at index `from`) and opacity at progress p. */
+function laneLift(index: number, from: number, p: number): { dy: number; opacity: number } {
+  return { dy: (from - index) * LANE_H * (1 - springOut(p)), opacity: Math.min(1, p * 2.5) };
+}
+
+/** The DOM half of the spring: the label rows from `from` on, sampled from the same curve as the canvas. */
+function springLaneLabels(root: HTMLElement | null, from: number) {
+  if (!root) return;
+  const scale = motionScale();
+  root.querySelectorAll<HTMLElement>(".tl-lane-label").forEach((label, index) => {
+    if (index < from || typeof label.animate !== "function") return;
+    const keyframes = Array.from({ length: 9 }, (_, step) => {
+      const p = step / 8;
+      const { dy, opacity } = laneLift(index, from, p);
+      return { offset: p, transform: `translateY(${dy}px)`, opacity };
+    });
+    label.animate(keyframes, {
+      duration: LANE_SPRING_MS * scale,
+      delay: (index - from) * LANE_STAGGER_MS * scale,
+      easing: "linear",
+      fill: "backwards",
+    });
+  });
 }
 
 function resizeCanvas(s: Scene, canvas: HTMLCanvasElement | null) {
@@ -710,6 +811,13 @@ function paint(s: Scene) {
     const x0 = snap(X(start));
     return [x0, Math.max(snap(X(end)), x0 + hair)];
   };
+  /** A row of `h` CSS px centred on `mid`, on whole physical pixels: [top, height]. */
+  const band = (mid: number, h: number): [number, number] => {
+    const rows = Math.max(1, Math.round(h * dpr));
+    return [Math.round(mid * dpr - rows / 2) / dpr, rows / dpr];
+  };
+  const [fy, fh] = band(FOCUS_Y + FOCUS_H / 2, FOCUS_H);
+  const [ay, ah] = band(ACTIVE_Y + ACTIVE_H / 2, ACTIVE_H);
   const cache = cacheFor(day);
 
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -722,9 +830,19 @@ function paint(s: Scene) {
   const major = TICK_STEPS.find((step) => pxPer(step) >= (withSeconds ? 76 : 56)) ?? TICK_STEPS[TICK_STEPS.length - 1];
   const minor = [...TICK_STEPS].reverse().find((step) => step < major && major % step === 0 && pxPer(step) >= 8) ?? major;
   if (s.fontsReady) ctx.font = `500 11px ${palette.fontNum}`;
-  const first = day.dayStart + Math.ceil((view.start - day.dayStart) / minor) * minor;
-  for (let t = first; t <= view.end; t += minor) {
-    const isMajor = (t - day.dayStart) % major === 0;
+  // Ticks sit on local wall-clock boundaries: walk real time in steps of at most an hour and keep the instants
+  // whose local minute of the day is a multiple of the step. On a DST day a repeated hour is ticked twice and a
+  // skipped one not at all.
+  const walk = Math.min(minor, HOUR);
+  const minuteOfDay = (t: number) => {
+    const date = new Date(t);
+    return date.getHours() * 60 + date.getMinutes();
+  };
+  const first = day.dayStart + Math.ceil((view.start - day.dayStart) / walk) * walk;
+  for (let t = first; t <= view.end; t += walk) {
+    const minutes = t === day.dayEnd ? 0 : minuteOfDay(t);
+    if (minutes % (minor / MINUTE) !== 0) continue;
+    const isMajor = minutes % (major / MINUTE) === 0;
     const x = Math.floor(X(t) * dpr) / dpr;
     ctx.fillStyle = withAlpha(palette.muted, isMajor ? 0.6 : 0.35);
     ctx.fillRect(Math.min(x, width - hair), isMajor ? 20 : 24, hair, isMajor ? 8 : 4);
@@ -741,12 +859,12 @@ function paint(s: Scene) {
   const liveEnd = day.isToday ? Math.min(Math.max(day.generatedAt, day.dayStart), day.dayEnd) : day.dayEnd;
   ctx.save();
   ctx.beginPath();
-  roundedRect(ctx, dayX0, FOCUS_Y, dayX1 - dayX0, FOCUS_H, 6);
+  roundedRect(ctx, dayX0, fy, dayX1 - dayX0, fh, 6);
   ctx.clip();
   ctx.fillStyle = palette.chip;
-  ctx.fillRect(dayX0, FOCUS_Y, X(liveEnd) - dayX0, FOCUS_H);
+  ctx.fillRect(dayX0, fy, X(liveEnd) - dayX0, fh);
   ctx.fillStyle = withAlpha(palette.chip, 0.5);
-  ctx.fillRect(X(liveEnd), FOCUS_Y, dayX1 - X(liveEnd), FOCUS_H);
+  ctx.fillRect(X(liveEnd), fy, dayX1 - X(liveEnd), fh);
 
   const focus = day.focusSegments;
   const rects: { x0: number; x1: number; key: string | null; hidden: boolean; desktop: boolean }[] = [];
@@ -759,26 +877,8 @@ function paint(s: Scene) {
     const desktop = segment.focusKey === null && !segment.focusHidden;
     rects.push({ x0, x1, key: segment.focusHidden ? null : segment.focusKey, hidden: segment.focusHidden, desktop });
   }
-  // Dark theme: identity colours glow in their own colour, one shadowed fill per software.
-  if (palette.glow > 0) {
-    const groups = new Map<string, Path2D>();
-    for (const rect of rects) {
-      if (rect.key === null || !day.colors.has(rect.key)) continue;
-      const path = groups.get(rect.key) ?? new Path2D();
-      path.rect(rect.x0, FOCUS_Y, rect.x1 - rect.x0, FOCUS_H);
-      groups.set(rect.key, path);
-    }
-    for (const [key, path] of groups) {
-      const color = identity(key);
-      ctx.globalAlpha = spotAlpha(s, key);
-      ctx.shadowColor = withAlpha(color, palette.glow);
-      ctx.shadowBlur = 10;
-      ctx.fillStyle = color;
-      ctx.fill(path);
-    }
-    ctx.shadowBlur = 0;
-    ctx.shadowColor = "transparent";
-  }
+  // No glow on the band: its segments touch and the band is clipped, so a glow would only be painted over (and a
+  // second fill would leave dimmed segments above .25). The lanes' focus segments carry the dark-theme glow.
   // In the command's order, so after a clock rollback the later segment covers the earlier one.
   const desktopPath = new Path2D();
   let desktopBounds: [number, number] | null = null;
@@ -786,12 +886,12 @@ function paint(s: Scene) {
     ctx.globalAlpha = spotAlpha(s, rect.hidden || rect.desktop ? "" : rect.key);
     if (rect.desktop) {
       ctx.fillStyle = withAlpha(palette.faint, 0.16);
-      desktopPath.rect(rect.x0, FOCUS_Y, rect.x1 - rect.x0, FOCUS_H);
+      desktopPath.rect(rect.x0, fy, rect.x1 - rect.x0, fh);
       desktopBounds = [Math.min(desktopBounds?.[0] ?? rect.x0, rect.x0), Math.max(desktopBounds?.[1] ?? rect.x1, rect.x1)];
     } else {
       ctx.fillStyle = rect.hidden ? withAlpha(palette.faint, 0.5) : identity(rect.key);
     }
-    ctx.fillRect(rect.x0, FOCUS_Y, rect.x1 - rect.x0, FOCUS_H);
+    ctx.fillRect(rect.x0, fy, rect.x1 - rect.x0, fh);
   }
   ctx.globalAlpha = spotAlpha(s, "");
   if (desktopBounds) hatch(ctx, desktopPath, desktopBounds, FOCUS_Y, FOCUS_H, withAlpha(palette.faint, 0.55));
@@ -805,7 +905,7 @@ function paint(s: Scene) {
     for (const segment of list) {
       if (!inView(segment)) continue;
       const [x0, x1] = extent(segment.start, segment.end);
-      path.rect(x0, FOCUS_Y, x1 - x0, FOCUS_H);
+      path.rect(x0, fy, x1 - x0, fh);
       bounds = [Math.min(bounds?.[0] ?? x0, x0), Math.max(bounds?.[1] ?? x1, x1)];
       idleLabels.push([x0, x1, key ?? ""]);
     }
@@ -824,11 +924,24 @@ function paint(s: Scene) {
     const midY = FOCUS_Y + FOCUS_H / 2;
     const taken: [number, number][] = [];
     const free = (x0: number, x1: number) => taken.every(([a, b]) => x1 <= a || x0 >= b);
+    const widths = new Map<string, number>();
+    /** Text width in the current font, measured once per paint. */
+    const measure = (text: string) => {
+      const key = `${ctx.font}\u0000${text}`;
+      let value = widths.get(key);
+      if (value === undefined) {
+        value = ctx.measureText(text).width;
+        widths.set(key, value);
+      }
+      return value;
+    };
     /** Writes `text` in [x0, x1) of the band, aligned as asked; false when it does not fit or is in the way. */
     const label = (text: string, x0: number, x1: number, color: string, align: CanvasTextAlign = "center") => {
       const left = Math.max(x0, 0) + 6;
       const right = Math.min(x1, width) - 6;
-      const textWidth = ctx.measureText(text).width;
+      // No text is narrower than two 12px characters: skip slivers without measuring.
+      if (right - left < 20) return false;
+      const textWidth = measure(text);
       if (textWidth > right - left) return false;
       const start = align === "left" ? left : align === "right" ? right - textWidth : (left + right - textWidth) / 2;
       if (!free(start - 4, start + textWidth + 4)) return false;
@@ -851,9 +964,14 @@ function paint(s: Scene) {
     }
     ctx.globalAlpha = 1;
     for (const blank of visibleBlanks(blanksForDay(day), view, width, dpr)) {
-      // Before per-segment records begin that day, the note sits where they begin.
-      const atStart = blank.kind === "before_segments" && day.status === "collection_started";
-      label(blank.label, X(blank.start), X(blank.end), palette.muted, atStart ? "right" : "center");
+      if (blank.kind === "before_segments" && day.status === "collection_started") {
+        // The note sits where per-segment records begin: before that point, or else just after it.
+        if (!label(blank.label, X(blank.start), X(blank.end), palette.muted, "right")) {
+          label(blank.label, X(blank.end), width, palette.ink2, "left");
+        }
+      } else {
+        label(blank.label, X(blank.start), X(blank.end), palette.muted);
+      }
     }
     if (withSeconds) {
       ctx.font = `500 11px ${palette.fontNum}`;
@@ -864,8 +982,9 @@ function paint(s: Scene) {
         const endText = segment.end === day.dayEnd ? "24:00:00" : formatClock(segment.end, true);
         const x0 = Math.max(X(segment.start), 0);
         const x1 = Math.min(X(segment.end), width);
-        const startWidth = ctx.measureText(startText).width;
-        const endWidth = ctx.measureText(endText).width;
+        if (x1 - x0 < 60) continue;
+        const startWidth = measure(startText);
+        const endWidth = measure(endText);
         // Both clocks or neither.
         if (startWidth + endWidth + 24 > x1 - x0) continue;
         if (!free(x0 + 2, x0 + 10 + startWidth) || !free(x1 - 10 - endWidth, x1 - 2)) continue;
@@ -890,7 +1009,7 @@ function paint(s: Scene) {
     const end = next && next.start > segment.end && next.start - segment.end < SEAM_MS ? next.start : segment.end;
     const [x0, x1] = extent(segment.start, end);
     ctx.fillStyle = segment.isActive ? withAlpha(palette.muted, 0.75) : palette.chip;
-    ctx.fillRect(x0, ACTIVE_Y, x1 - x0, ACTIVE_H);
+    ctx.fillRect(x0, ay, x1 - x0, ah);
   }
 
   // 运行波形: running count as steps, normalised to the day's maximum, in the accent colour.
@@ -899,6 +1018,10 @@ function paint(s: Scene) {
   ctx.fillRect(0, Math.round(base * dpr) / dpr - hair, width, hair);
   const { steps, max } = cache.steps;
   if (max > 0) {
+    // The area on snapped pixels; the outline as whole-physical-pixel lines centred on pixel rows and columns.
+    const linePx = Math.max(1, Math.round(dpr));
+    const crisp = (v: number) => (Math.round(v * dpr - linePx / 2) + linePx / 2) / dpr;
+    const snapY = (v: number) => Math.round(v * dpr) / dpr;
     const area = new Path2D();
     const outline = new Path2D();
     let open = false;
@@ -910,51 +1033,55 @@ function paint(s: Scene) {
       const y = base - (step.count / max) * (WAVE_H - 2);
       if (!open || x0 > lastX + 0.01) {
         if (open) {
-          area.lineTo(lastX, base);
-          outline.lineTo(lastX, base);
+          area.lineTo(snap(lastX), snapY(base));
+          outline.lineTo(crisp(lastX), crisp(base));
         }
-        area.moveTo(x0, base);
-        outline.moveTo(x0, base);
+        area.moveTo(snap(x0), snapY(base));
+        outline.moveTo(crisp(x0), crisp(base));
         open = true;
       }
-      area.lineTo(x0, y);
-      area.lineTo(x1, y);
-      outline.lineTo(x0, y);
-      outline.lineTo(x1, y);
+      area.lineTo(snap(x0), snapY(y));
+      area.lineTo(snap(x1), snapY(y));
+      outline.lineTo(crisp(x0), crisp(y));
+      outline.lineTo(crisp(x1), crisp(y));
       lastX = x1;
     }
     if (open) {
-      area.lineTo(lastX, base);
-      outline.lineTo(lastX, base);
+      area.lineTo(snap(lastX), snapY(base));
+      outline.lineTo(crisp(lastX), crisp(base));
       ctx.fillStyle = withAlpha(palette.accent, 0.16);
       ctx.fill(area);
       ctx.strokeStyle = palette.accent;
-      ctx.lineWidth = 1;
+      ctx.lineWidth = linePx / dpr;
       ctx.stroke(outline);
     }
   }
 
-  // Lanes: 2px 运行 (后台 at .4), 10px 专注 with 挂机 hatched.
+  // Lanes: 2px 运行 (后台 at .4), 10px 专注 with 挂机 hatched, on whole physical pixels. Lanes joining at
+  // 8 hours or less spring out of the `+N 个` row.
+  const now = performance.now();
   s.laneKeys.forEach((key, index) => {
-    const mid = LANES_Y + index * LANE_H + LANE_H / 2;
+    const lift = s.laneSpring ? laneLift(index, s.laneSpring.from, laneProgress(s.laneSpring, index, now)) : null;
+    if (lift && lift.opacity <= 0) return;
+    const mid = LANES_Y + index * LANE_H + LANE_H / 2 + (lift?.dy ?? 0);
     const color = identity(key);
-    const alpha = spotAlpha(s, key);
+    const alpha = spotAlpha(s, key) * (lift?.opacity ?? 1);
     const entry = day.running.get(key);
-    const thinY = snap(mid - 1);
+    const [thinY, thinH] = band(mid, 2);
     for (const piece of entry?.pieces ?? []) {
       if (!inView(piece)) continue;
       const [x0, x1] = extent(piece.start, piece.end);
       ctx.globalAlpha = alpha * (piece.kind === "background" ? 0.4 : 1);
       ctx.fillStyle = color;
-      ctx.fillRect(x0, thinY, x1 - x0, 2);
+      ctx.fillRect(x0, thinY, x1 - x0, thinH);
     }
-    const thickY = snap(mid - 5);
+    const [thickY, thickH] = band(mid, 10);
     const thick = new Path2D();
     let bounds: [number, number] | null = null;
     for (const span of day.focusByKey.get(key) ?? []) {
       if (!inView(span)) continue;
       const [x0, x1] = extent(span.start, span.end);
-      thick.rect(x0, thickY, x1 - x0, 10);
+      thick.rect(x0, thickY, x1 - x0, thickH);
       bounds = [Math.min(bounds?.[0] ?? x0, x0), Math.max(bounds?.[1] ?? x1, x1)];
     }
     if (bounds) {
@@ -972,13 +1099,13 @@ function paint(s: Scene) {
       for (const segment of cache.idleByKey.get(key) ?? []) {
         if (!inView(segment)) continue;
         const [x0, x1] = extent(segment.start, segment.end);
-        idle.rect(x0, thickY, x1 - x0, 10);
+        idle.rect(x0, thickY, x1 - x0, thickH);
         idleBounds = [Math.min(idleBounds?.[0] ?? x0, x0), Math.max(idleBounds?.[1] ?? x1, x1)];
       }
       if (idleBounds) {
         ctx.fillStyle = withAlpha(palette.wash, 0.6);
         ctx.fill(idle);
-        hatch(ctx, idle, idleBounds, thickY, 10, color);
+        hatch(ctx, idle, idleBounds, thickY, thickH, color);
       }
     }
     ctx.globalAlpha = 1;

@@ -13,7 +13,14 @@ const DAY_END = new Date(2026, 10, 28).getTime();
 const iso = (ms: number) => new Date(ms).toISOString().replace("Z", "+00:00");
 const PLOT_WIDTH = 1000;
 
-function fixture(options: { generatedAt?: number; extraLanes?: number } = {}): TimelineDay {
+function fixture(
+  options: {
+    generatedAt?: number;
+    extraLanes?: number;
+    status?: TimelineSummary["day_status"];
+    collectionStartedAt?: number;
+  } = {},
+): TimelineDay {
   const rows: [number, number, string | null, boolean, string][] = [
     [at(9), at(10), "app:editor", true, "tracker_started"],
     [at(10), at(10, 30), "app:browser", true, "focus_changed"],
@@ -40,8 +47,8 @@ function fixture(options: { generatedAt?: number; extraLanes?: number } = {}): T
     day_start: iso(at(0)),
     day_end: iso(DAY_END),
     generated_at: iso(options.generatedAt ?? new Date(2026, 10, 28, 9).getTime()),
-    day_status: "collected",
-    collection_started_at: iso(at(0) - 30 * 24 * HOUR),
+    day_status: options.status ?? "collected",
+    collection_started_at: iso(options.collectionStartedAt ?? at(0) - 30 * 24 * HOUR),
     first_recorded_date: "2026-10-01",
     segments,
     focus_segments: segments.map(({ start, end, seconds, focus_identity_key, focus_hidden }) => ({
@@ -112,8 +119,12 @@ beforeEach(() => {
   } as DOMRect);
 });
 
+const originalMatchMedia = window.matchMedia;
+
 afterEach(() => {
   cleanup();
+  window.matchMedia = originalMatchMedia;
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
   delete document.documentElement.dataset.motion;
   delete (Element.prototype as Partial<Element>).animate;
@@ -217,6 +228,22 @@ describe("TimelineTrack pointer and wheel", () => {
     expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9));
   });
 
+  it("zooms with the wheel over the rows above the lanes, and stops the page scrolling there", () => {
+    const { plot, onViewChange } = setup();
+    for (const clientY of [10, 50, 100, 150]) {
+      const notPrevented = fireEvent.wheel(plot, { deltaY: -100, clientX: 500, clientY });
+      expect(notPrevented, `y ${clientY}`).toBe(false);
+    }
+    expect(onViewChange).toHaveBeenCalledTimes(4);
+  });
+
+  it("leaves the wheel over the lanes to the page", () => {
+    const { plot, onViewChange } = setup();
+    const notPrevented = fireEvent.wheel(plot, { deltaY: -100, clientX: 500, clientY: 230 });
+    expect(notPrevented).toBe(true);
+    expect(onViewChange).not.toHaveBeenCalled();
+  });
+
   it("pans by dragging, without moving the playhead", () => {
     const { plot, onViewChange, onPlayheadChange } = setup({ view: { start: at(8), end: at(12) } });
     fireEvent.pointerDown(plot, { clientX: 500, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
@@ -293,20 +320,169 @@ describe("TimelineTrack drawing", () => {
     expect(animate).toHaveBeenCalled();
   });
 
-  it("under reduced motion neither animates nor smooths: the playhead lands at once", async () => {
-    document.documentElement.dataset.motion = "reduced";
-    const animate = vi.fn(() => ({ cancel: vi.fn(), addEventListener: vi.fn() }));
-    (Element.prototype as unknown as { animate: unknown }).animate = animate;
-    const { rerender, props, container, plot } = setup();
-    fireEvent.pointerMove(plot, { clientX: 300, clientY: 100 });
-    rerender(<TimelineTrack {...props} playhead={at(12)} />);
-    const zoomed = { start: at(8), end: at(16) };
-    rerender(<TimelineTrack {...props} playhead={at(12)} view={zoomed} />);
+  it("draws the afterglow's tail from where the playhead was about 300ms ago", () => {
+    const animate = mockAnimate();
+    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+    const { rerender, props, container } = setup({ view: { start: at(9), end: at(13) } });
+    const trail = container.querySelector<HTMLElement>(".tl-track-trail")!;
+    const x = (t: number) => ((t - at(9)) / (4 * HOUR)) * PLOT_WIDTH;
+    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(13) }} playhead={at(10)} />);
+    now.mockReturnValue(1100);
+    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(13) }} playhead={at(10, 30)} />);
+    expect(trail.style.transform).toBe(`translateX(${x(at(9, 30))}px)`);
+    expect(trail.style.width).toBe(`${x(at(10, 30)) - x(at(9, 30))}px`);
+    // A pause longer than the afterglow: the tail starts again from the last position.
+    now.mockReturnValue(1600);
+    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(13) }} playhead={at(11)} />);
+    expect(trail.style.transform).toBe(`translateX(${x(at(10, 30))}px)`);
+    expect(animate).toHaveBeenCalledTimes(3);
+  });
+
+  it("does not leave an afterglow when the date changes", () => {
+    const animate = mockAnimate();
+    const { rerender, props } = setup();
+    const otherDay = { ...props.day, date: "2026-11-26" };
+    rerender(<TimelineTrack {...props} day={otherDay} playhead={at(12)} />);
+    expect(animate).not.toHaveBeenCalled();
+  });
+
+  it("springs the lanes that join when the span drops to 8 hours", () => {
+    const animate = mockAnimate();
+    const { rerender, props, container } = setup({ day: fixture({ extraLanes: 6 }) });
+    rerender(<TimelineTrack {...props} view={{ start: at(6), end: at(14) }} />);
+    const labels = [...container.querySelectorAll(".tl-lane-label")];
+    expect(labels).toHaveLength(8);
+    const sprung = animate.mock.contexts as unknown as Element[];
+    expect(sprung).toEqual(labels.slice(6));
+    const options = animate.mock.calls.map((call) => (call as unknown[])[1] as KeyframeAnimationOptions);
+    expect(options.map((option) => [option.duration, option.delay])).toEqual([
+      [320, 0],
+      [320, 40],
+    ]);
+  });
+
+  it("writes 「逐段记录从 … 开始」 just after the start when the stretch before it is too narrow", async () => {
+    const { ctx, texts } = fakeContext();
+    getContext.mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    vi.stubGlobal("Path2D", FakePath);
+    setup({ day: fixture({ status: "collection_started", collectionStartedAt: at(0, 20) }) });
+    // Text is drawn once the fonts are ready.
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(animate).not.toHaveBeenCalled();
-    const playhead = container.querySelector<HTMLElement>(".tl-track-playhead")!;
-    expect(playhead.style.transform).toBe(`translateX(${PLOT_WIDTH / 2}px)`);
+    const note = texts.find((entry) => entry.text === "逐段记录从 00:20 开始");
+    expect(note?.x).toBeCloseTo((20 / 1440) * PLOT_WIDTH + 6, 5);
   });
+
+  it("dims a software outside the spotlight to .25 in the dark theme's focus band, painted once", () => {
+    const { ctx, rects } = fakeContext();
+    getContext.mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
+    vi.stubGlobal("Path2D", FakePath);
+    // The dark theme's identity-colour glow is on.
+    const realStyle = window.getComputedStyle.bind(window);
+    vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
+      const style = realStyle(element);
+      return new Proxy(style, {
+        get: (target, prop) =>
+          prop === "getPropertyValue"
+            ? (name: string) => (name === "--mix-glow" ? "40%" : target.getPropertyValue(name))
+            : Reflect.get(target, prop),
+      });
+    });
+    setup({ spotlightKey: "app:browser" });
+    const editorBand = (9 / 24) * PLOT_WIDTH;
+    const fills = rects.filter((rect) => rect.y === 34 && Math.abs(rect.x - editorBand) < 1);
+    expect(fills.map((rect) => rect.alpha)).toEqual([0.25]);
+  });
+
+  const reducedWays: [string, () => void][] = [
+    ["减少动画 (data-motion)", () => (document.documentElement.dataset.motion = "reduced")],
+    [
+      "the system setting (prefers-reduced-motion)",
+      () => {
+        window.matchMedia = vi.fn((query: string) => ({
+          matches: query === "(prefers-reduced-motion: reduce)",
+          media: query,
+          onchange: null,
+          addEventListener: vi.fn(),
+          removeEventListener: vi.fn(),
+          addListener: vi.fn(),
+          removeListener: vi.fn(),
+          dispatchEvent: vi.fn(),
+        })) as unknown as typeof window.matchMedia;
+      },
+    ],
+  ];
+
+  for (const [way, reduce] of reducedWays) {
+    it(`under reduced motion by ${way} nothing animates or eases: lanes and playhead land at once`, async () => {
+      reduce();
+      const animate = mockAnimate();
+      const { rerender, props, container, plot } = setup({ day: fixture({ extraLanes: 6 }) });
+      fireEvent.pointerMove(plot, { clientX: 300, clientY: 100 });
+      rerender(<TimelineTrack {...props} playhead={at(12)} />);
+      const zoomed = { start: at(8), end: at(16) };
+      rerender(<TimelineTrack {...props} playhead={at(12)} view={zoomed} />);
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      expect(container.querySelectorAll(".tl-lane-label")).toHaveLength(8);
+      expect(animate).not.toHaveBeenCalled();
+      const playhead = container.querySelector<HTMLElement>(".tl-track-playhead")!;
+      expect(playhead.style.transform).toBe(`translateX(${PLOT_WIDTH / 2}px)`);
+    });
+  }
 });
+
+function mockAnimate() {
+  const animate = vi.fn(function (this: Element) {
+    return { cancel: vi.fn(), addEventListener: vi.fn() };
+  });
+  (Element.prototype as unknown as { animate: unknown }).animate = animate;
+  return animate;
+}
+
+class FakePath {
+  rects: [number, number, number][] = [];
+  rect(x: number, y: number, w: number) {
+    this.rects.push([x, y, w]);
+  }
+  moveTo() {}
+  lineTo() {}
+}
+
+/** A 2D context that records the last paint's texts and filled rectangles and paths (x, y, alpha); 7px per character. */
+function fakeContext() {
+  const texts: { text: string; x: number; alpha: number }[] = [];
+  const rects: { x: number; y: number; w: number; alpha: number }[] = [];
+  const state: Record<string, unknown> = { globalAlpha: 1, font: "", fillStyle: "#000000" };
+  const ctx = new Proxy(state, {
+    get(target, prop: string) {
+      if (prop in target) return target[prop];
+      if (prop === "measureText") return (text: string) => ({ width: text.length * 7 });
+      if (prop === "fillText") {
+        return (text: string, x: number) => texts.push({ text, x, alpha: target.globalAlpha as number });
+      }
+      // Each paint starts by clearing: keep the last paint's texts and rectangles only.
+      if (prop === "clearRect") {
+        return () => {
+          texts.length = 0;
+          rects.length = 0;
+        };
+      }
+      if (prop === "fill") {
+        return (path?: FakePath) =>
+          path?.rects?.forEach(([x, y, w]) => rects.push({ x, y, w, alpha: target.globalAlpha as number }));
+      }
+      if (prop === "fillRect") {
+        return (x: number, y: number, w: number) => rects.push({ x, y, w, alpha: target.globalAlpha as number });
+      }
+      return () => {};
+    },
+    set(target, prop: string, value) {
+      target[prop] = value;
+      return true;
+    },
+  });
+  return { ctx, texts, rects };
+}
