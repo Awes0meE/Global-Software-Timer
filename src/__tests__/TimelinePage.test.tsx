@@ -215,6 +215,18 @@ describe("TimelinePage", () => {
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
+  it("keeps the day and its switch under the warning when the 包含隐藏软件 read fails", async () => {
+    renderPage({ date: YESTERDAY });
+    await flush();
+    answer = () => Promise.reject(new Error("database busy"));
+
+    fireEvent.click(screen.getByRole("switch", { name: "包含隐藏软件" }));
+    await flush();
+    expect(screen.getByRole("alert")).toHaveTextContent("无法读取时间轴");
+    expect(screen.getByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
+    expect(screen.getByRole("switch", { name: "包含隐藏软件" })).toBeInTheDocument();
+  });
+
   it("keeps today's figures under the warning when a refresh fails", async () => {
     renderPage();
     await flush();

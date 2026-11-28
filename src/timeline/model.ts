@@ -705,10 +705,6 @@ export interface DockState {
   line2: string;
 }
 
-/**
- * Today, between the last tick and `generated_at` (at most one tracker gap), read the last recorded instant so
- * the playhead at 此刻 shows what is running rather than a sliver of blank.
- */
 const recordedEnds = new WeakMap<TimelineDay, number>();
 
 /** The last instant anything was recorded on the day: the end of the last segment or of the last run. */
@@ -730,7 +726,7 @@ function lastRecordedEnd(day: TimelineDay): number {
  * tick and 此刻 read the last tick.
  */
 function liveInstant(day: TimelineDay, t: number): number {
-  if (!day.isToday) return t === lastRecordedEnd(day) ? t - 1 : t;
+  if (!day.isToday) return t === lastRecordedEnd(day) || t === initialPlayhead(day) ? t - 1 : t;
   const lastEnd = day.segmentMaxEnd[day.segmentMaxEnd.length - 1];
   if (lastEnd === undefined) return t;
   const live = day.generatedAt - lastEnd <= LIVE_EDGE_MS && t >= lastEnd && t <= day.generatedAt;
@@ -865,9 +861,7 @@ export function initialPlayhead(day: TimelineDay): number {
   const clamp = (t: number) => Math.min(Math.max(t, day.dayStart), day.dayEnd);
   const lastSegmentEnd = day.segmentMaxEnd[day.segmentMaxEnd.length - 1];
   if (lastSegmentEnd !== undefined) return clamp(lastSegmentEnd);
-  let lastRun = -Infinity;
-  for (const entry of day.running.values()) {
-    for (const span of entry.run) lastRun = Math.max(lastRun, span.end);
-  }
+  // Without segments lastRecordedEnd is the end of the last run.
+  const lastRun = lastRecordedEnd(day);
   return Number.isFinite(lastRun) ? clamp(lastRun) : day.dayStart;
 }

@@ -131,10 +131,11 @@ export function TimelinePage({
   }, []);
 
   // Until the new read lands, the figures on screen answer another date or switch: they dim (after 300 ms) and
-  // are busy. If it fails only the warning shows, so the header date never heads another day's figures.
+  // are busy. If a new date fails only the warning shows, so the header date never heads another day's figures;
+  // if only the switch's read fails, the day stays under the warning so the switch can be turned back.
   const pending = shown !== null && shown.key !== requestKey;
   const failed = failedKey === requestKey;
-  const day = pending && failed ? null : (shown?.day ?? null);
+  const day = pending && failed && shown.day.date !== requestDate ? null : (shown?.day ?? null);
   const stale = day !== null && pending;
 
   return (
