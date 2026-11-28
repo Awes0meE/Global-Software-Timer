@@ -44,9 +44,9 @@ describe("appearance presets", () => {
     expect(einkPalette("warm").name).toBe("暖纸");
   });
 
-  it("names the start pages as the sidebar does, without 设置 or 时间轴", () => {
-    expect(START_PAGE_IDS).toEqual(["overview", "software", "background", "statistics", "achievements"]);
-    expect(START_PAGE_IDS.map((id) => START_PAGE_NAMES[id])).toEqual(["概览", "软件", "后台", "统计", "成就"]);
+  it("names the start pages as the sidebar does, without 设置", () => {
+    expect(START_PAGE_IDS).toEqual(["overview", "software", "background", "statistics", "timeline", "achievements"]);
+    expect(START_PAGE_IDS.map((id) => START_PAGE_NAMES[id])).toEqual(["概览", "软件", "后台", "统计", "时间轴", "成就"]);
     expect(DEFAULT_START_PAGE).toBe("overview");
   });
 });

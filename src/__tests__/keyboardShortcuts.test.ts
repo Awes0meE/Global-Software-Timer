@@ -19,7 +19,8 @@ function key({ target = document.body, ...init }: KeyInit) {
 }
 
 describe("keyboard shortcuts (Apple HIG: common commands have shortcuts)", () => {
-  it.each(["1", "2", "3", "4", "5", "6"])("Ctrl+%s opens the matching sidebar page", (digit) => {
+  // In sidebar order: 概览, 软件, 后台, 统计, 时间轴, 成就, 设置.
+  it.each(["1", "2", "3", "4", "5", "6", "7"])("Ctrl+%s opens the matching sidebar page", (digit) => {
     expect(shortcutAction(key({ key: digit, ctrlKey: true }))).toEqual({ kind: "page", index: Number(digit) - 1 });
   });
 
@@ -37,7 +38,7 @@ describe("keyboard shortcuts (Apple HIG: common commands have shortcuts)", () =>
     expect(shortcutAction(key({ key: "1", ctrlKey: true, shiftKey: true }))).toBeNull();
     expect(shortcutAction(key({ key: "1", ctrlKey: true, altKey: true }))).toBeNull();
     expect(shortcutAction(key({ key: "ArrowLeft", ctrlKey: true, metaKey: true }))).toBeNull();
-    expect(shortcutAction(key({ key: "7", ctrlKey: true }))).toBeNull();
+    expect(shortcutAction(key({ key: "8", ctrlKey: true }))).toBeNull();
   });
 
   it("leaves text fields and dialogs their own keys", () => {

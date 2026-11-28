@@ -69,6 +69,9 @@ const warmStatisticsPage = () => { void loadStatisticsPage().catch(() => {}); };
 const loadAchievementsPage = () => import("./components/AchievementsPage");
 const AchievementsPage = lazy(() => loadAchievementsPage().then(({ AchievementsPage }) => ({ default: AchievementsPage })));
 const warmAchievementsPage = () => { void loadAchievementsPage().catch(() => {}); };
+const loadTimelinePage = () => import("./components/TimelinePage");
+const TimelinePage = lazy(() => loadTimelinePage().then(({ TimelinePage }) => ({ default: TimelinePage })));
+const warmTimelinePage = () => { void loadTimelinePage().catch(() => {}); };
 // The 成就海报 dialog draws the posters: loaded when it first opens.
 const AchievementPosterDialog = lazy(() =>
   import("./components/AchievementPosterDialog").then(({ AchievementPosterDialog }) => ({ default: AchievementPosterDialog })),
@@ -76,6 +79,7 @@ const AchievementPosterDialog = lazy(() =>
 const pageWarmers: Partial<Record<PageId, () => void>> = {
   software: warmSoftwarePage,
   statistics: warmStatisticsPage,
+  timeline: warmTimelinePage,
   achievements: warmAchievementsPage,
 };
 
@@ -105,14 +109,14 @@ const navItems = [
   { id: "software", label: START_PAGE_NAMES.software, icon: SquareStack, available: true },
   { id: "background", label: START_PAGE_NAMES.background, icon: Cpu, available: true },
   { id: "statistics", label: START_PAGE_NAMES.statistics, icon: BarChart3, available: true },
-  { id: "timeline", label: "时间轴", icon: History, available: false },
+  { id: "timeline", label: START_PAGE_NAMES.timeline, icon: History, available: true },
   { id: "achievements", label: START_PAGE_NAMES.achievements, icon: Trophy, available: true },
   { id: "settings", label: "设置", icon: Settings, available: true },
 ] as const;
 
 const pageTitles: Record<PageId, string> = { ...START_PAGE_NAMES, settings: "设置" };
 
-// 启动时打开 offers the available pages but 设置, so 时间轴 joins by becoming available (§E).
+// 启动时打开 offers the available pages but 设置 (§E).
 const startPageOptions: StartPageOption[] = navItems
   .filter((item) => item.available && item.id !== "settings")
   .map((item) => ({ value: item.id as StartPage, label: item.label }));
@@ -152,7 +156,8 @@ function cachedUiPreferences(): UiPreferences {
 }
 
 // 单日日期键只对按「某一天」看数据的页面有意义；软件、统计、成就有自己的时间范围，设置页不看数据。
-const pagesWithDateControl: ReadonlySet<PageId> = new Set<PageId>(["overview", "background"]);
+// 时间轴 has a day of its own (timelineDate), so opening it never moves 概览 and 后台.
+const pagesWithDateControl: ReadonlySet<PageId> = new Set<PageId>(["overview", "background", "timeline"]);
 
 /** Pauses between retries of a failed calendar-bounds read: 5 s, doubling up to a minute. */
 const calendarRetryFirstMs = 5000;
@@ -166,6 +171,10 @@ export default function App() {
   const userNavigatedRef = useRef(false);
   // The day 概览 and 后台 show; null is today, so it follows midnight. Never persisted.
   const [pickedDate, setPickedDate] = useState<string | null>(null);
+  // The past day 时间轴 shows, or null for today. Every visit starts on today unless the heatmap names a day.
+  const [timelineDate, setTimelineDate] = useState<string | null>(null);
+  // The header's slot for 时间轴's zoom selector.
+  const [timelineActions, setTimelineActions] = useState<HTMLElement | null>(null);
   // The first day the header calendar offers; null until get_calendar_summary finds a record.
   const [dataStartDate, setDataStartDate] = useState<string | null>(null);
   // The 统计 page's range and 包含隐藏软件 switch, for its 导出报表 key.
@@ -212,6 +221,7 @@ export default function App() {
   // The past day 概览 and 后台 show, or null for today (live). A picked day becomes today at midnight.
   const viewedDay = pickedDate !== null && pickedDate < today ? pickedDate : null;
   const viewedDate = viewedDay ?? today;
+  const timelineDay = timelineDate !== null && timelineDate < today ? timelineDate : null;
   // The day the latest dashboard request is for; answers for any other day are dropped.
   const dashboardDayRef = useRef<string | null>(viewedDay);
   // Settings saves still under way; a settings import waits for them so it is not overwritten afterwards.
@@ -430,10 +440,12 @@ export default function App() {
   // The page the latest click or shortcut asked for while its swap has not drawn it yet (v0.4.8), so quick
   // clicks compare against where the app is going, not where it still is.
   const pageTargetRef = useRef<PageId | null>(null);
-  const goToPage = (page: PageId) => {
+  // 时间轴 opens on `pastDay` (a day from the heatmap), else on today.
+  const goToPage = (page: PageId, pastDay: string | null = null) => {
     if (page === (pageTargetRef.current ?? activePage)) return;
     pageTargetRef.current = page;
     runSwap("page", () => {
+      if (page === "timeline") setTimelineDate(pastDay);
       setActivePage(page);
       if (pageTargetRef.current === page) pageTargetRef.current = null;
     });
@@ -448,7 +460,15 @@ export default function App() {
     goToPage(item.id as PageId);
   };
 
-  // Ctrl+1…6 follow the sidebar's available pages, Ctrl+, opens 设置, and Ctrl+← / → step the day where the
+  // The header date key's day: 时间轴's own, or the one 概览 and 后台 share.
+  const headerDate = activePage === "timeline" ? (timelineDay ?? today) : viewedDate;
+  const pickHeaderDate = (date: string) => {
+    const day = date < today ? date : null;
+    if (activePage === "timeline") setTimelineDate(day);
+    else setPickedDate(day);
+  };
+
+  // Ctrl+1…7 follow the sidebar's available pages, Ctrl+, opens 设置, and Ctrl+← / → step the day where the
   // date key shows, stopping at the same ends as its ‹ › keys.
   const shortcutPages = navItems.filter((item) => item.available).map((item) => item.id as PageId);
   const sidebar = useSidebarCollapse();
@@ -460,11 +480,8 @@ export default function App() {
       return true;
     }
     if (!pagesWithDateControl.has(activePage)) return false;
-    const atEnd = action.delta < 0 ? dataStartDate === null || viewedDate <= dataStartDate : viewedDate >= today;
-    if (!atEnd) {
-      const date = addLocalDays(viewedDate, action.delta);
-      setPickedDate(date < today ? date : null);
-    }
+    const atEnd = action.delta < 0 ? dataStartDate === null || headerDate <= dataStartDate : headerDate >= today;
+    if (!atEnd) pickHeaderDate(addLocalDays(headerDate, action.delta));
     return true;
   });
 
@@ -832,14 +849,10 @@ export default function App() {
             <header className="page-header" data-tauri-drag-region>
               <h2 data-tauri-drag-region>{pageTitles[activePage]}</h2>
               {pagesWithDateControl.has(activePage) ? (
-                <DateControl
-                  value={viewedDate}
-                  today={today}
-                  dataStartDate={dataStartDate}
-                  onChange={(date) => setPickedDate(date < today ? date : null)}
-                />
+                <DateControl value={headerDate} today={today} dataStartDate={dataStartDate} onChange={pickHeaderDate} />
               ) : null}
               <div className="window-actions">
+                {activePage === "timeline" ? <div className="timeline-actions" ref={setTimelineActions} /> : null}
                 {headerExport ? (
                   <ExportKey
                     key={activePage}
@@ -900,9 +913,26 @@ export default function App() {
               <Suspense fallback={<main id="statistics-content"><p role="status">正在读取统计…</p></main>}>
                 <StatisticsPage durationFormat={durationFormat} onScopeChange={setStatisticsScope} />
               </Suspense>
+            ) : activePage === "timeline" ? (
+              <Suspense fallback={<main id="timeline-content"><p role="status">正在读取时间轴…</p></main>}>
+                <TimelinePage
+                  date={timelineDay}
+                  today={today}
+                  durationFormat={durationFormat}
+                  headerSlot={timelineActions}
+                  onInvalidDate={() => setTimelineDate(null)}
+                />
+              </Suspense>
             ) : activePage === "achievements" ? (
               <Suspense fallback={<main id="achievements-content"><p role="status">正在读取成就…</p></main>}>
-                <AchievementsPage durationFormat={durationFormat} onIncludeHiddenChange={setAchievementsIncludeHidden} />
+                <AchievementsPage
+                  durationFormat={durationFormat}
+                  onIncludeHiddenChange={setAchievementsIncludeHidden}
+                  onOpenDate={(date) => {
+                    userNavigatedRef.current = true;
+                    goToPage("timeline", date < today ? date : null);
+                  }}
+                />
               </Suspense>
             ) : (
               <main

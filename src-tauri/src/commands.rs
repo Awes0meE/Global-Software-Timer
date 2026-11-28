@@ -455,12 +455,13 @@ ui_setting_enum!(
 );
 
 ui_setting_enum!(
-    /// 启动时打开. 设置 and the not yet available 时间轴 are not start pages.
+    /// 启动时打开, in sidebar order. 设置 is not a start page.
     StartPage {
         Overview => "overview",
         Software => "software",
         Background => "background",
         Statistics => "statistics",
+        Timeline => "timeline",
         Achievements => "achievements",
     }
 );
@@ -3059,6 +3060,7 @@ mod tests {
             "software",
             "background",
             "statistics",
+            "timeline",
             "achievements",
         ] {
             assert_eq!(
@@ -3089,9 +3091,9 @@ mod tests {
         assert_eq!(AccentPreference::from_setting("Blue"), None);
         assert_eq!(EinkPalette::from_setting("sepia"), None);
         assert_eq!(WeekStart::from_setting("saturday"), None);
-        // Not start pages: 设置 is never one, 时间轴 is not available yet.
+        // 设置 is never a start page.
         assert_eq!(StartPage::from_setting("settings"), None);
-        assert_eq!(StartPage::from_setting("timeline"), None);
+        assert_eq!(StartPage::from_setting("Timeline"), None);
         assert_eq!(ReduceMotion::from_setting("true"), None);
         assert_eq!(TextSize::from_setting("small"), None);
         assert_eq!(TextSize::from_setting("Large"), None);
@@ -3178,7 +3180,7 @@ mod tests {
             ("ui.accent", "red"),
             ("ui.eink", "sepia"),
             ("ui.week_start", "saturday"),
-            ("ui.start_page", "timeline"),
+            ("ui.start_page", "settings"),
             ("ui.reduce_motion", "always"),
             ("ui.text_size", "huge"),
             ("ui.motion_speed", "instant"),
@@ -3281,7 +3283,7 @@ mod tests {
             ("eink", "blue"),
             ("week_start", "saturday"),
             ("start_page", "settings"),
-            ("start_page", "timeline"),
+            ("start_page", "Timeline"),
             ("reduce_motion", "true"),
             ("reduce_motion", ""),
             ("text_size", "small"),

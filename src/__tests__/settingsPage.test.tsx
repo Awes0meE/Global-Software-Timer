@@ -140,7 +140,7 @@ describe("设置 layout (spec §A)", () => {
 
     const options = (name: string) =>
       within(screen.getByRole("radiogroup", { name })).getAllByRole("radio").map((radio) => radio.textContent);
-    expect(options("启动时打开")).toEqual(["概览", "软件", "后台", "统计", "成就"]);
+    expect(options("启动时打开")).toEqual(["概览", "软件", "后台", "统计", "时间轴", "成就"]);
     expect(options("每周起始日")).toEqual(["周一", "周日"]);
     expect(options("文字大小")).toEqual(["标准", "大"]);
     expect(options("动画速度")).toEqual(["快", "中", "慢"]);
@@ -178,7 +178,7 @@ describe("设置 layout (spec §A)", () => {
   it("moves and selects 启动时打开, 每周起始日, 文字大小 and 主题 with the arrow keys, Home and End", async () => {
     await openSettings();
     const radios = (name: string) => within(screen.getByRole("radiogroup", { name })).getAllByRole("radio");
-    expect(radios("启动时打开").map((radio) => radio.tabIndex)).toEqual([0, -1, -1, -1, -1]);
+    expect(radios("启动时打开").map((radio) => radio.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
     expect(radios("每周起始日").map((radio) => radio.tabIndex)).toEqual([0, -1]);
     expect(radios("文字大小").map((radio) => radio.tabIndex)).toEqual([0, -1]);
     expect(radios("主题").map((radio) => radio.tabIndex)).toEqual([-1, 0, -1]);
@@ -190,8 +190,8 @@ describe("设置 layout (spec §A)", () => {
     expect(start[1]).toHaveAttribute("aria-checked", "true");
     expect(start[1].tabIndex).toBe(0);
     fireEvent.keyDown(start[1], { key: "End" });
-    expect(start[4]).toHaveFocus();
-    fireEvent.keyDown(start[4], { key: "ArrowDown" });
+    expect(start[5]).toHaveFocus();
+    fireEvent.keyDown(start[5], { key: "ArrowDown" });
     expect(start[0]).toHaveFocus();
     fireEvent.keyDown(start[0], { key: "Home" });
     await waitFor(() => expect(uiSaves().map((save) => save?.value)).toEqual(["software", "achievements", "overview"]));

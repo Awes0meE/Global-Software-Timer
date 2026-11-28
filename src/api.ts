@@ -842,7 +842,7 @@ export function normalizeWeekStart(value: unknown): WeekStartSetting {
   return value === "sunday" ? value : "monday";
 }
 
-/** Unknown pages, `settings` and `timeline` included, are 概览. */
+/** Unknown pages, `settings` included, are 概览. */
 export function normalizeStartPage(value: unknown): StartPage {
   return oneOf(START_PAGE_IDS, value, DEFAULT_START_PAGE);
 }

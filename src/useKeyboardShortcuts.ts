@@ -2,12 +2,12 @@ import { useEffect, useRef } from "react";
 
 /**
  * Window-wide keyboard shortcuts (Apple HIG: give common commands a shortcut).
- * Ctrl+1…6 open the sidebar's pages in order (the unavailable 时间轴 has none), Ctrl+, opens 设置 as on the
+ * Ctrl+1…7 open the sidebar's pages in order (时间轴 is Ctrl+5, 设置 Ctrl+7), Ctrl+, opens 设置 as on the
  * Mac, and Ctrl+← / Ctrl+→ step the day on the pages that show one. Text fields and dialogs keep their keys.
  */
 export type ShortcutAction = { kind: "page"; index: number } | { kind: "settings" } | { kind: "day"; delta: -1 | 1 };
 
-const PAGE_KEYS = ["1", "2", "3", "4", "5", "6"];
+const PAGE_KEYS = ["1", "2", "3", "4", "5", "6", "7"];
 
 export function shortcutAction(event: KeyboardEvent): ShortcutAction | null {
   if (event.defaultPrevented || !event.ctrlKey || event.altKey || event.shiftKey || event.metaKey) return null;

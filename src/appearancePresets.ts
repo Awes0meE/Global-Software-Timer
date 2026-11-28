@@ -58,10 +58,10 @@ export function einkPalette(id: EinkId): EinkPalette {
 }
 
 /**
- * 启动时打开 ids in sidebar order. 设置 is never a start page; 时间轴 joins when it becomes available.
+ * 启动时打开 ids in sidebar order. 设置 is never a start page.
  * The 设置 control lists the ones whose sidebar entry is available.
  */
-export const START_PAGE_IDS = ["overview", "software", "background", "statistics", "achievements"] as const;
+export const START_PAGE_IDS = ["overview", "software", "background", "statistics", "timeline", "achievements"] as const;
 export type StartPage = (typeof START_PAGE_IDS)[number];
 export const DEFAULT_START_PAGE: StartPage = "overview";
 
@@ -70,5 +70,6 @@ export const START_PAGE_NAMES: Record<StartPage, string> = {
   software: "软件",
   background: "后台",
   statistics: "统计",
+  timeline: "时间轴",
   achievements: "成就",
 };

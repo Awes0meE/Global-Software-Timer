@@ -24,7 +24,7 @@ export interface PageExport {
 type ExportPageId = "overview" | "software" | "background" | "statistics" | "achievements" | "settings";
 
 /**
- * The header export key of each page (spec v0.4.2 decision C, v0.4.3 C to E). The unavailable 时间轴 has
+ * The header export key of each page (spec v0.4.2 decision C, v0.4.3 C to E). 时间轴 has
  * none. A one-item page acts straight from the key (成就 opens the 成就海报 dialog); the others open a menu.
  * Every command that asks for more before it runs (the Windows save dialog, a file picker or a dialog) ends with
  * "…", as Apple's guidelines ask; a key that only opens its menu does not.

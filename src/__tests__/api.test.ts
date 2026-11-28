@@ -295,7 +295,7 @@ describe("api settings", () => {
       eink_configured: true,
       week_start: "saturday",
       week_start_configured: true,
-      start_page: "timeline",
+      start_page: "settings",
       start_page_configured: true,
       reduce_motion: true,
       reduce_motion_configured: true,
@@ -332,7 +332,7 @@ describe("api settings", () => {
       "monday",
     ]);
     expect(START_PAGE_IDS.map(normalizeStartPage)).toEqual(START_PAGE_IDS);
-    expect(["settings", "timeline", "Overview", null].map(normalizeStartPage)).toEqual(Array(4).fill("overview"));
+    expect(["settings", "Timeline", "Overview", null].map(normalizeStartPage)).toEqual(Array(4).fill("overview"));
     expect(["system", "reduce", "true", true, undefined].map(normalizeReduceMotion)).toEqual([
       "system",
       "reduce",

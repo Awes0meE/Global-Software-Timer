@@ -637,7 +637,7 @@ describe("importFacts", () => {
 
     expect(names("accent", ACCENT_IDS)).toEqual(ACCENT_PRESETS.map((preset) => preset.name));
     expect(names("eink", EINK_IDS)).toEqual(EINK_PALETTES.map((palette) => palette.name));
-    expect(names("start_page", START_PAGE_IDS)).toEqual(["概览", "软件", "后台", "统计", "成就"]);
+    expect(names("start_page", START_PAGE_IDS)).toEqual(["概览", "软件", "后台", "统计", "时间轴", "成就"]);
   });
 });
 

@@ -9,11 +9,13 @@ describe("start page cache", () => {
     cacheStartPage("statistics");
     expect(window.localStorage.getItem("gst.startPage")).toBe("statistics");
     expect(readCachedStartPage()).toBe("statistics");
+    cacheStartPage("timeline");
+    expect(readCachedStartPage()).toBe("timeline");
   });
 
   it("normalises a missing or unknown page to 概览", () => {
     expect(readCachedStartPage()).toBe("overview");
-    for (const value of ["settings", "timeline", "nonsense", ""]) {
+    for (const value of ["settings", "Timeline", "nonsense", ""]) {
       window.localStorage.setItem("gst.startPage", value);
       expect(readCachedStartPage()).toBe("overview");
     }

@@ -1165,6 +1165,7 @@ p {
 .overview-page,
 .software-page,
 .background-page,
+.timeline-page,
 .settings-page {
   min-height: 0;
   overflow: auto;
@@ -1282,7 +1283,8 @@ main > p[role="status"] {
 
 /* Another day's figures wait, dimmed, for the picked day's read. */
 .overview-page.is-stale > :not(.warning),
-.background-page.is-stale > :not(.warning) {
+.background-page.is-stale > :not(.warning),
+.timeline-page.is-stale > :not(.warning) {
   opacity: 0.45;
   /* v0.4.8: only a read that takes a while dims the figures; a quick one swaps straight in (runSwap). */
   transition: opacity 160ms var(--ease) 300ms;

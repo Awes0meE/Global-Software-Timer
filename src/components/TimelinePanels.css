@@ -1,5 +1,18 @@
 /* 全天轨迹 and 视窗台账 (v0.5.0). The track's own rows are in TimelineTrack.css, the dock in TimelineDock.css. */
 
+/* ---- The page: 全天轨迹 over 视窗台账 ---- */
+.timeline-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+/* The page scrolls; the panels keep their height. */
+.timeline-page > * {
+  flex: none;
+}
+
 /* ---- 全天轨迹 ---- */
 .tl-day-panel .panel-head {
   flex-wrap: nowrap;

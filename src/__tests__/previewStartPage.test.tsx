@@ -3,7 +3,7 @@ import { expect, it, vi } from "vitest";
 
 // The preview mock reads its query once, at import (spec §J): this file runs App against it at one URL.
 const seen = vi.hoisted(() => {
-  window.history.replaceState(null, "", "/?startpage=statistics");
+  window.history.replaceState(null, "", "/?startpage=timeline");
   return { settingsLoaded: false };
 });
 

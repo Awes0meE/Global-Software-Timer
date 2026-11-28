@@ -32,6 +32,8 @@ import packageJson from "../../package.json";
 import App from "../App";
 import { paintInitialAppearance } from "../appearance";
 import { START_PAGE_IDS, START_PAGE_NAMES } from "../appearancePresets";
+import { achievementsSummary } from "../../scripts/ui-preview/mock-data";
+import { timelineSummary } from "../../scripts/ui-preview/mock-timeline";
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void;
@@ -420,12 +422,13 @@ describe("App", () => {
     { label: "后台", shown: true },
     { label: "软件", shown: false },
     { label: "统计", shown: false },
+    { label: "时间轴", shown: true },
     { label: "成就", shown: false },
     { label: "设置", shown: false },
   ])("shows the header date key on $label: $shown", async ({ label, shown }) => {
     const invokeDefault = mockInvoke.getMockImplementation()!;
     mockInvoke.mockImplementation((name, invokeArgs) =>
-      name === "get_statistics_summary" || name === "get_achievements_summary"
+      name === "get_statistics_summary" || name === "get_achievements_summary" || name === "get_timeline_summary"
         ? new Promise(() => {})
         : invokeDefault(name, invokeArgs),
     );
@@ -481,43 +484,19 @@ describe("App", () => {
     expect(screen.queryByRole("button", { name: "今天" })).not.toBeInTheDocument();
   });
 
-  it("shows and hides an unfinished-feature tooltip on unavailable controls", async () => {
-    render(<App />);
+  // v0.5.0: 时间轴 opens, so no sidebar entry is unfinished any more.
+  it("opens every sidebar entry, with no unfinished-feature tooltip", async () => {
+    const { container } = render(<App />);
 
     expect(await screen.findByText("全局软件计时器")).toBeInTheDocument();
-    const unavailableButtons = [
-      screen.getByRole("button", { name: "时间轴" }),
-    ];
-
-    for (const button of unavailableButtons) {
-      const trigger = button.closest("[data-tooltip='该功能暂未完成']");
-      expect(trigger).not.toBeNull();
-      expect(button).not.toBeDisabled();
-      expect(button).toHaveAttribute("aria-disabled", "true");
-    }
-
-    for (const name of ["统计", "成就"]) {
-      const button = screen.getByRole("button", { name });
-      expect(button.closest("[data-tooltip='该功能暂未完成']")).toBeNull();
+    const entries = Array.from(container.querySelectorAll<HTMLButtonElement>(".side-nav button"));
+    expect(entries).toHaveLength(7);
+    for (const button of entries) {
       expect(button).toHaveAttribute("aria-disabled", "false");
+      expect(button.closest("[data-tooltip]")).toBeNull();
+      expect(button.querySelector("em")).toBeNull();
     }
-
-    const timelineTrigger = unavailableButtons[0].closest("[data-tooltip='该功能暂未完成']");
-    expect(timelineTrigger).not.toBeNull();
-
-    fireEvent.mouseEnter(timelineTrigger as Element);
-    expect(screen.getByRole("tooltip")).toHaveTextContent("该功能暂未完成");
-
-    fireEvent.mouseLeave(timelineTrigger as Element);
-    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
-
-    fireEvent.focus(unavailableButtons[0]);
-    const focusedTooltip = screen.getByRole("tooltip");
-    expect(focusedTooltip).toHaveTextContent("该功能暂未完成");
-    expect(unavailableButtons[0]).toHaveAttribute("aria-describedby", focusedTooltip.id);
-
-    fireEvent.blur(unavailableButtons[0]);
-    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    expect(container.querySelector(".side-nav")).not.toHaveTextContent("未开放");
   });
 
   it("opens the software page with three panels", async () => {
@@ -2078,18 +2057,35 @@ describe("App", () => {
     });
   });
 
-  it("still marks the timeline entry as unavailable", async () => {
+  it("opens 时间轴 from the sidebar", async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+    const invokeDefault = mockInvoke.getMockImplementation()!;
+    mockInvoke.mockImplementation((name, invokeArgs: { date: string; includeHidden: boolean }) =>
+      name === "get_timeline_summary"
+        ? Promise.resolve(timelineSummary(invokeArgs.date, invokeArgs.includeHidden, new Set(), { empty: false, stress: false }))
+        : invokeDefault(name, invokeArgs),
+    );
     const { container } = render(<App />);
 
     expect(await screen.findByText("全局软件计时器")).toBeInTheDocument();
-    const timeline = Array.from(container.querySelectorAll<HTMLButtonElement>(".side-nav button")).find(
-      (button) => button.querySelector("span")?.textContent === "时间轴",
-    );
-    expect(timeline).toBeDefined();
-    expect(timeline).toHaveAttribute("aria-disabled", "true");
-    const badge = timeline?.querySelector("em");
-    expect(badge?.textContent).toBe("未开放");
-    expect(badge).toHaveAttribute("aria-hidden", "true");
+    const timeline = screen.getByRole("button", { name: "时间轴" });
+    expect(timeline).toHaveAttribute("aria-keyshortcuts", "Control+5");
+    await userEvent.click(timeline);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "时间轴" })).toBeInTheDocument();
+    expect(timeline).toHaveAttribute("aria-current", "page");
+    expect(await screen.findByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
+    // The header's right side holds the zoom presets and no export key.
+    const actions = container.querySelector(".page-header .window-actions") as HTMLElement;
+    expect(within(actions).getAllByRole("radio").map((radio) => radio.textContent)).toEqual([
+      "24小时",
+      "6小时",
+      "1小时",
+      "10分钟",
+    ]);
+    expect(within(actions).queryAllByRole("button")).toEqual([]);
+    expect(within(actions).getByRole("radio", { name: "24小时" })).toHaveAttribute("aria-checked", "true");
+    vi.restoreAllMocks();
   });
 });
 
@@ -2098,6 +2094,7 @@ describe("App date browsing", () => {
   const dataStartDate = "2026-09-03";
   type DayArgs = { date?: string } | undefined;
   let dashboardCalls: Array<string | undefined> = [];
+  let timelineReads: string[] = [];
   let pastDayAnswer: (date: string) => Promise<unknown> = async (date) => pastDashboard(date);
 
   function usageRow(id: number, name: string, active: number, status: string) {
@@ -2162,6 +2159,7 @@ describe("App date browsing", () => {
 
   beforeEach(() => {
     dashboardCalls = [];
+    timelineReads = [];
     pastDayAnswer = async (date) => pastDashboard(date);
     mockInvoke.mockReset();
     getCurrentWindowMock.mockReset();
@@ -2192,12 +2190,26 @@ describe("App date browsing", () => {
           is_today: !args?.date,
         };
       }
+      // The preview's synthetic days (not real usage records).
+      if (command === "get_timeline_summary") {
+        const read = args as { date: string; includeHidden: boolean };
+        timelineReads.push(read.date);
+        return timelineSummary(read.date, read.includeHidden, new Set(), { empty: false, stress: false });
+      }
+      if (command === "get_achievements_summary") {
+        const read = args as unknown as { heatmapDays: 90; includeHidden: boolean };
+        return achievementsSummary(read.heatmapDays, read.includeHidden, new Set());
+      }
+      if (command === "get_milestone_software") return [];
       return undefined;
     });
+    // jsdom has no canvas: the track skips drawing.
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   });
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.restoreAllMocks();
     cleanup();
   });
 
@@ -2209,7 +2221,10 @@ describe("App date browsing", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "前一天" })).toBeEnabled());
     expect(screen.getByRole("button", { name: "前一天" })).toHaveAttribute("aria-keyshortcuts", "Control+ArrowLeft");
     expect(screen.getByRole("button", { name: "概览" })).toHaveAttribute("aria-keyshortcuts", "Control+1");
-    expect(screen.getByRole("button", { name: "设置" })).toHaveAttribute("aria-keyshortcuts", "Control+6 Control+,");
+    // In sidebar order: 时间轴 Ctrl+5, 成就 Ctrl+6, 设置 Ctrl+7 (and Ctrl+,).
+    expect(screen.getByRole("button", { name: "时间轴" })).toHaveAttribute("aria-keyshortcuts", "Control+5");
+    expect(screen.getByRole("button", { name: "成就" })).toHaveAttribute("aria-keyshortcuts", "Control+6");
+    expect(screen.getByRole("button", { name: "设置" })).toHaveAttribute("aria-keyshortcuts", "Control+7 Control+,");
 
     fireEvent.keyDown(document.body, { key: "ArrowLeft", ctrlKey: true });
     await waitFor(() => expect(dateKey()).toHaveTextContent(yesterday));
@@ -2221,6 +2236,60 @@ describe("App date browsing", () => {
 
     fireEvent.keyDown(document.body, { key: "3", ctrlKey: true });
     expect(screen.getByRole("button", { name: "后台" })).toHaveAttribute("aria-current", "page");
+    fireEvent.keyDown(document.body, { key: "5", ctrlKey: true });
+    expect(await screen.findByRole("heading", { level: 2, name: "时间轴" })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "6", ctrlKey: true });
+    expect(await screen.findByRole("heading", { level: 2, name: "成就" })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "7", ctrlKey: true });
+    expect(await screen.findByRole("heading", { level: 2, name: "设置" })).toBeInTheDocument();
+  });
+
+  // v0.5.0: 时间轴 keeps a day of its own; each visit from the sidebar starts on today.
+  it("opens 时间轴 on today, steps its own day and is back on today after leaving", async () => {
+    render(<App />);
+    expect(await screen.findByRole("complementary", { name: "正在运行" })).toBeInTheDocument();
+    const today = localDate(new Date());
+    const yesterday = shiftDays(today, -1);
+
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    expect(await screen.findByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
+    expect(dateKey()).toHaveTextContent(today);
+    await waitFor(() => expect(screen.getByRole("button", { name: "前一天" })).toBeEnabled());
+
+    fireEvent.keyDown(document.body, { key: "ArrowLeft", ctrlKey: true });
+    await waitFor(() => expect(dateKey()).toHaveTextContent(yesterday));
+    await waitFor(() => expect(timelineReads).toEqual([today, yesterday]));
+    fireEvent.click(screen.getByRole("radio", { name: "1小时" }));
+
+    // 概览 still shows today: the timeline's day is its own.
+    fireEvent.click(screen.getByRole("button", { name: "概览" }));
+    await waitFor(() => expect(dateKey()).toHaveTextContent(today));
+    expect(dashboardCalls.filter((date) => date !== undefined)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    expect(await screen.findByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
+    expect(dateKey()).toHaveTextContent(today);
+    expect(screen.getByRole("radio", { name: "24小时" })).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(timelineReads[timelineReads.length - 1]).toBe(today));
+  });
+
+  it("opens the heatmap's day on 时间轴", async () => {
+    render(<App />);
+    expect(await screen.findByRole("complementary", { name: "正在运行" })).toBeInTheDocument();
+    const today = localDate(new Date());
+
+    fireEvent.click(screen.getByRole("button", { name: "成就" }));
+    const days = (await screen.findAllByRole("button", { name: /，打开这一天的时间轴$/ })).filter(
+      (button) => !button.getAttribute("aria-label")!.startsWith(today),
+    );
+    const cell = days[days.length - 1];
+    const date = cell.getAttribute("aria-label")!.slice(0, 10);
+    fireEvent.click(cell);
+
+    expect(await screen.findByRole("heading", { level: 2, name: "时间轴" })).toBeInTheDocument();
+    expect(dateKey()).toHaveTextContent(date);
+    await waitFor(() => expect(timelineReads).toEqual([date]));
+    expect(await screen.findByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
   });
 
   // No small print in the sidebar (user, 2026-11-26): the name, the nav, the recording lamp and the version.

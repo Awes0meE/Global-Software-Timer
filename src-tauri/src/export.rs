@@ -1335,7 +1335,7 @@ mod tests {
     fn unknown_future_ui_preference_values_are_dropped() {
         let (_db, store) = migrated_store();
         store.set_setting_value("ui.eink", "warm").unwrap();
-        let text = "{\"kind\":\"gst-settings\",\"schema\":1,\"settings\":{\"accent\":\"teal\",\"eink\":\"ocean\",\"week_start\":\"saturday\",\"start_page\":\"timeline\",\"reduce_motion\":\"always\",\"text_size\":\"huge\",\"theme\":\"light\"}}";
+        let text = "{\"kind\":\"gst-settings\",\"schema\":1,\"settings\":{\"accent\":\"teal\",\"eink\":\"ocean\",\"week_start\":\"saturday\",\"start_page\":\"replay\",\"reduce_motion\":\"always\",\"text_size\":\"huge\",\"theme\":\"light\"}}";
         let file = parse_settings_file(text.as_bytes()).unwrap();
 
         let plan = plan_settings_import(&store, &file).unwrap();
