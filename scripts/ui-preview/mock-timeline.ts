@@ -49,7 +49,7 @@ function hm(hours: number, minutes: number): number {
 
 type Role = "focus" | "tray" | "partial";
 
-/** focus: a window all along and takes the focus; tray: runs all along without a window; partial: comes and goes. */
+/** focus: runs all along, takes the focus and has a window around it (focusWindows); tray: runs all along without a window; partial: comes and goes. */
 const apps: { key: string; role: Role; weight?: number }[] = [
   { key: "code", role: "focus", weight: 30 },
   { key: "chrome", role: "focus", weight: 22 },
@@ -220,13 +220,40 @@ function chain(random: () => number, block: PlanBlock, rows?: number): PlanSegme
   return segments;
 }
 
+/**
+ * Window spans of a focus app in one block: some keep a window all along; the others open one a while before each
+ * stretch of focus and minimise or close it a while after (spans close together join), so the app has a window
+ * whenever it has the focus, and runs in the background in between. An app not focused in the block may still
+ * have a window open for part of it.
+ */
+function focusWindows(random: () => number, key: string, block: PlanBlock, segments: PlanSegment[]): PlanSpan[] {
+  const { start: blockStart, end: blockEnd } = block;
+  if (random() < 0.2) return [{ key, start: blockStart, end: blockEnd }];
+  const spans: PlanSpan[] = [];
+  for (const segment of segments) {
+    if (segment.focus !== key) continue;
+    const start = Math.max(blockStart, segment.start - between(random, 0, 900));
+    const end = Math.min(blockEnd, segment.end + between(random, 60, 2400));
+    const last = spans[spans.length - 1];
+    if (last && start <= last.end + 600) last.end = Math.max(last.end, end);
+    else spans.push({ key, start, end });
+  }
+  if (spans.length === 0 && random() < 0.35) {
+    const length = blockEnd - blockStart;
+    const start = blockStart + Math.round(random() * 0.6 * length);
+    const end = Math.min(blockEnd, start + Math.round((0.1 + 0.3 * random()) * length));
+    if (end > start) spans.push({ key, start, end });
+  }
+  return spans;
+}
+
 /** Sessions and window spans of one recorded block (the tracker closes sessions at every break). */
-function blockRunning(random: () => number, block: PlanBlock, day: PlanDay) {
+function blockRunning(random: () => number, block: PlanBlock, day: PlanDay, segments: PlanSegment[]) {
   for (const app of apps) {
     const { start, end } = block;
     if (app.role === "focus") {
       day.sessions.push({ key: app.key, start, end });
-      day.windows.push({ key: app.key, start, end });
+      day.windows.push(...focusWindows(random, app.key, block, segments));
     } else if (app.role === "tray") {
       day.sessions.push({ key: app.key, start, end });
     } else if (block.peak || random() < 0.4) {
@@ -268,8 +295,9 @@ function collectedPlan(label: string, blocks: PlanBlock[], rows?: number): PlanD
   const random = seeded(label);
   const day: PlanDay = { segments: [], sessions: [], windows: [] };
   for (const block of blocks) {
-    day.segments.push(...chain(random, block, rows));
-    blockRunning(random, block, day);
+    const segments = chain(random, block, rows);
+    day.segments.push(...segments);
+    blockRunning(random, block, day, segments);
   }
   return day;
 }
@@ -302,8 +330,9 @@ function collectionStartPlan(): PlanDay {
   // The upgrade restarts the app at 15:20: sessions closed at the last heartbeat before it.
   untrackedRunning(random, hm(9, 5), COLLECTION_START - 5, day);
   const block: PlanBlock = { start: COLLECTION_START, end: hm(22, 47), reason: "tracker_started" };
-  day.segments.push(...chain(random, block));
-  blockRunning(random, block, day);
+  const segments = chain(random, block);
+  day.segments.push(...segments);
+  blockRunning(random, block, day, segments);
   return day;
 }
 

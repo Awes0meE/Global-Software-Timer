@@ -229,6 +229,18 @@ describe("preview mock timeline", () => {
     }
   });
 
+  it("opens and closes the focused software's windows, so 窗口 differs from software to software", async () => {
+    const yesterday = await read("2026-11-27");
+    const focused = new Set(yesterday.segments.flatMap((row) => (row.focus_identity_key ? [row.focus_identity_key] : [])));
+    const seconds = (rows: { start: string; end: string }[]) =>
+      rows.reduce((sum, row) => sum + (ms(row.end) - ms(row.start)) / 1000, 0);
+    const entries = yesterday.running.filter((entry) => focused.has(entry.identity_key));
+    const windowed = entries.map((entry) => Math.round(seconds(entry.window_intervals) / 600));
+    expect(new Set(windowed).size).toBeGreaterThanOrEqual(5);
+    // Some focused software runs well past its windows (minimised or closed to the background).
+    expect(entries.some((entry) => seconds(entry.intervals) - seconds(entry.window_intervals) > 3600)).toBe(true);
+  });
+
   it("starts collecting at 15:20 the day before yesterday", async () => {
     const day = await read("2026-11-26");
     expectWellFormed(day);
