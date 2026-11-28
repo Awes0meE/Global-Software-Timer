@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, type CSSProperties } from "react";
+import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { MOTION_EASE, MOTION_EASE_IN, motionReduced, motionScale } from "../motion";
 import { dockAt, type DockItem, type TimelineDay } from "../timeline/model";
 import { SoftwareIcon } from "./SoftwareIcon";
@@ -19,6 +19,8 @@ const LEAVE_MS = 220;
 const MOVE_MS = 280;
 const ENTER_EASE = "cubic-bezier(0.2, 0.8, 0.2, 1.3)";
 const MORE_KEY = "+more";
+/** 聚光: the other software's icons. */
+const DIMMED = 0.25;
 
 const TIER_CLASS: Record<DockItem["tier"], string> = {
   focus: "is-focus",
@@ -42,27 +44,44 @@ function readTransform(value: string): { tx: number; sx: number } {
   return { tx: parts[4] || 0, sx: parts[0] || 1 };
 }
 
+/** Clocks, ranges and counts in a readout line, each set in GST Num; the words between stay in the UI font. */
+const READOUT_NUMBER = /(\d[\d:.]*(?: \(UTC[+−]\d\d:\d\d\))?(?:[–−]\d[\d:.]*(?: \(UTC[+−]\d\d:\d\d\))?)?)/;
+
+function ReadoutText({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(READOUT_NUMBER).map((part, index) =>
+        index % 2 === 1 ? (
+          <span key={index} className="num">
+            {part}
+          </span>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
+}
+
 /**
- * 「这一刻」: an opaque card in the track's dock row that follows the playhead (`--tl-playhead-x`, set by the
- * track) and stays inside the plot. Icons in three tiers (专注 40px, 窗口 28px, 后台 22px; before per-segment
- * collection all 28px), at most 9 and `+N`, and the two readout lines. Icons pop in, fade out and slide to
- * their new place or tier (FLIP); under reduced motion they just land.
+ * 「这一刻」: an opaque card of fixed size in the track's dock row that follows the playhead (`--tl-playhead-x`,
+ * set by the track) and stays inside the plot. Icons in three tiers (专注 40px, 窗口 28px, 后台 22px; before
+ * per-segment collection all 28px), at most 9 and `+N`, and the two readout lines. Icons pop in, fade out and
+ * slide to their new place or tier (FLIP); under reduced motion they just land.
  */
 export function TimelineDock({ day, t, spotlightKey = null }: TimelineDockProps) {
-  const state = useMemo(() => dockAt(day, t), [day, t]);
-  const cardRef = useRef<HTMLDivElement>(null);
+  const state = dockAt(day, t);
   const rowRef = useRef<HTMLDivElement>(null);
   const placed = useRef(new Map<string, Placed>());
   const moving = useRef(new Map<string, Animation>());
   const mounted = useRef(false);
+  // The icons' order and tiers: only a change there moves anything, so a playhead move within one segment
+  // measures nothing.
+  const layout = `${state.items.map((item) => `${item.key}:${item.tier}`).join("|")}|+${state.overflow}`;
 
   useLayoutEffect(() => {
-    const card = cardRef.current;
     const row = rowRef.current;
-    if (!card || !row) return;
-    const width = `${card.offsetWidth}px`;
-    if (card.style.getPropertyValue("--tl-dock-w") !== width) card.style.setProperty("--tl-dock-w", width);
-
+    if (!row) return;
     const animate = mounted.current && typeof row.animate === "function" && !motionReduced();
     mounted.current = true;
     const scale = motionScale();
@@ -75,10 +94,11 @@ export function TimelineDock({ day, t, spotlightKey = null }: TimelineDockProps)
       if (!animate) continue;
       const before = previous.get(key);
       if (!before) {
+        const opacity = node.classList.contains("is-dimmed") ? DIMMED : 1;
         node.animate(
           [
             { opacity: 0, transform: "scale(0.6)", transformOrigin: "50% 100%" },
-            { opacity: 1, transform: "none", transformOrigin: "50% 100%" },
+            { opacity, transform: "none", transformOrigin: "50% 100%" },
           ],
           { duration: ENTER_MS * scale, easing: ENTER_EASE },
         );
@@ -93,15 +113,15 @@ export function TimelineDock({ day, t, spotlightKey = null }: TimelineDockProps)
         running.cancel();
       }
       const dx = before.left + shift.tx - box.left;
-      const sx = box.width > 0 ? (before.width * shift.sx) / box.width : 1;
+      // `+N` only slides: scaling it would squash its digits.
+      const sx = key === MORE_KEY || box.width <= 0 ? 1 : (before.width * shift.sx) / box.width;
       if (Math.abs(dx) < 0.5 && Math.abs(sx - 1) < 0.01) continue;
       const animation = node.animate(
-        [{ transform: `translateX(${dx}px) scale(${sx})` }, { transform: "none" }],
+        [{ transform: sx === 1 ? `translateX(${dx}px)` : `translateX(${dx}px) scale(${sx})` }, { transform: "none" }],
         { duration: MOVE_MS * scale, easing: MOTION_EASE },
       );
       moving.current.set(key, animation);
     }
-
     if (animate) {
       for (const [key, before] of previous) {
         if (next.has(key)) continue;
@@ -126,19 +146,10 @@ export function TimelineDock({ day, t, spotlightKey = null }: TimelineDockProps)
       }
     }
     placed.current = next;
-  });
-
-  // Icons load late and fonts swap in: keep the card's measured width current for its clamp.
-  useLayoutEffect(() => {
-    const card = cardRef.current;
-    if (!card || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => card.style.setProperty("--tl-dock-w", `${card.offsetWidth}px`));
-    observer.observe(card);
-    return () => observer.disconnect();
-  }, []);
+  }, [layout]);
 
   return (
-    <div ref={cardRef} className="tl-dock">
+    <div className="tl-dock">
       <div ref={rowRef} className="tl-dock-icons">
         {state.items.map((item) => {
           const classes = ["tl-dock-item", TIER_CLASS[item.tier]];
@@ -159,7 +170,9 @@ export function TimelineDock({ day, t, spotlightKey = null }: TimelineDockProps)
         )}
       </div>
       <p className="tl-dock-name">{state.line1}</p>
-      <p className="tl-dock-meta num">{state.line2}</p>
+      <p className="tl-dock-meta">
+        <ReadoutText text={state.line2} />
+      </p>
     </div>
   );
 }

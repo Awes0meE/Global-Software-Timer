@@ -41,6 +41,8 @@ const body = () =>
         .getAllByRole("cell")
         .map((cell) => (cell.querySelector("button") ?? cell).textContent),
     );
+const footLines = () =>
+  Array.from(document.querySelectorAll(".tl-ledger-foot p")).map((line) => line.textContent);
 const nextFrame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
 
 describe("TimelineLedger table", () => {
@@ -79,6 +81,15 @@ describe("TimelineLedger table", () => {
     ]);
   });
 
+  it("counts a new day over its own view at once, not the day before's range", () => {
+    const { rerender, props } = setup({ view: { start: at(10), end: at(10, 30) } });
+    rerender(<TimelineLedger {...props} view={{ start: at(10), end: at(10, 30) }} />);
+    // Another date and its full-day view arrive in one render (the page's date change).
+    rerender(<TimelineLedger {...props} day={timelineFixture({ date: "2026-11-26" })} view={FULL} />);
+    expect(screen.getByText("00:00 – 24:00")).toBeInTheDocument();
+    expect(body()).toHaveLength(3);
+  });
+
   it("says so when nothing is in view", () => {
     setup({ view: { start: at(14), end: at(15) } });
     expect(screen.getByText("这段时间没有软件记录")).toBeInTheDocument();
@@ -97,8 +108,7 @@ describe("TimelineLedger table", () => {
       ["浏览器", "3.0小时"],
       ["聊天", "1.5小时"],
     ]);
-    expect(screen.queryByText(/切换/)).toBeNull();
-    expect(screen.queryByText(/最长一段连续专注/)).toBeNull();
+    expect(document.querySelector(".tl-ledger-foot")).toBeNull();
   });
 
   it("adds where per-segment collection starts to the title when the view reaches before it", async () => {
@@ -121,18 +131,31 @@ describe("TimelineLedger table", () => {
 describe("TimelineLedger summary lines", () => {
   it("counts the switches with the commonest pairs, and the longest continuous 专注", () => {
     setup();
-    expect(screen.getByText("切换 5 次 · 最常见：编辑器 ⇄ 浏览器 3 次")).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "最长一段连续专注：编辑器 09:00–10:00，1.0小时 · 浏览器 10:00–10:30，0.5小时 · 聊天 12:00–12:30，0.5小时",
-      ),
-    ).toBeInTheDocument();
+    expect(footLines()).toEqual([
+      "切换 5 次 · 最常见：编辑器 ⇄ 浏览器 3 次",
+      "最长一段连续专注：编辑器 09:00–10:00，1.0小时 · 浏览器 10:00–10:30，0.5小时 · 聊天 12:00–12:30，0.5小时",
+    ]);
+  });
+
+  it("sets only the counts, times and durations in GST Num, never a name", () => {
+    setup();
+    const foot = document.querySelector(".tl-ledger-foot")!;
+    expect(foot).not.toHaveClass("num");
+    expect(Array.from(foot.querySelectorAll(".num")).map((part) => part.textContent)).toEqual([
+      "5",
+      "3",
+      "09:00–10:00",
+      "1.0小时",
+      "10:00–10:30",
+      "0.5小时",
+      "12:00–12:30",
+      "0.5小时",
+    ]);
   });
 
   it("writes only the count without pairs and leaves out an empty 专注 line", () => {
     setup({ view: { start: at(11, 30), end: at(12) } });
-    expect(screen.getByText("切换 1 次")).toBeInTheDocument();
-    expect(screen.queryByText(/最长一段连续专注/)).toBeNull();
+    expect(footLines()).toEqual(["切换 1 次"]);
   });
 
   it("uses none of the banned words", () => {
@@ -186,6 +209,11 @@ describe("TimelineLedger spotlight", () => {
     rerender(<TimelineLedger {...props} day={timelineFixture()} />);
     expect(onSpotlightChange).not.toHaveBeenCalled();
     rerender(<TimelineLedger {...props} day={timelineFixture({ date: "2026-11-26" })} />);
+    expect(onSpotlightChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("cancels when the spotlit software is not on the day (包含隐藏软件 turned off)", () => {
+    const { onSpotlightChange } = setup({ spotlightKey: "app:hidden" });
     expect(onSpotlightChange).toHaveBeenLastCalledWith(null);
   });
 

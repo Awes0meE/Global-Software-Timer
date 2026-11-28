@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   blanksForDay,
+  clockLabel,
   dockAt,
   formatReadoutClock,
   initialPlayhead,
@@ -12,6 +13,7 @@ import {
   runningSteps,
   segmentAt,
   segmentLabelsShown,
+  softwareName,
   switchSummary,
   visibleBlanks,
   windowRangeLabel,
@@ -829,6 +831,26 @@ describe("initialPlayhead", () => {
     );
     expect(initialPlayhead(before)).toBe(at(12));
     expect(initialPlayhead(parseTimeline(summary({})))).toBe(at(0));
+  });
+});
+
+describe("labels", () => {
+  it("reads HH:MM, and 24:00 at the day's end", () => {
+    const day = mainDay();
+    expect(clockLabel(day, at(9, 5, 30))).toBe("09:05");
+    expect(clockLabel(day, DAY_END)).toBe("24:00");
+  });
+
+  it("names software by the day's display name, else by its key", () => {
+    const day = parseTimeline(summary({ names: { "app:a": "示例A" } }));
+    expect(softwareName(day, "app:a")).toBe("示例A");
+    expect(softwareName(day, "app:gone")).toBe("app:gone");
+  });
+
+  it("answers the same dock state for the same day and instant", () => {
+    const day = mainDay();
+    expect(dockAt(day, at(10))).toBe(dockAt(day, at(10)));
+    expect(dockAt(day, at(10, 1))).not.toBe(dockAt(day, at(10)));
   });
 });
 

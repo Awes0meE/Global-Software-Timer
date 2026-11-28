@@ -1,22 +1,24 @@
 /* 「这一刻」 (v0.5.0): an opaque card in the track's dock row (84px), over the playhead. It follows
-   --tl-playhead-x, which the track keeps current every frame, and is clamped inside the plot by its own measured
-   width (--tl-dock-w). */
+   --tl-playhead-x, which the track keeps current every frame, and is clamped inside the plot. Its size is fixed
+   (room for 9 icons, 专注 first, and `+NN`), so icons coming and going never move the card. */
 .tl-dock {
+  --tl-dock-w: 376px;
   position: absolute;
   top: 0;
   left: 0;
   box-sizing: border-box;
+  width: var(--tl-dock-w);
   max-width: 100%;
   height: 84px;
-  padding: 4px 12px;
+  padding: 8px 12px 2px;
   border-radius: var(--radius-key);
   background: var(--glass-solid);
   box-shadow: 0 6px 18px var(--shade), inset 0 0 0 1px var(--edge);
   transform: translateX(
     clamp(
       0px,
-      calc(var(--tl-playhead-x, 0px) - var(--tl-dock-w, 0px) / 2),
-      calc(var(--tl-plot-width, 0px) - var(--tl-dock-w, 0px))
+      calc(var(--tl-playhead-x, 0px) - var(--tl-dock-w) / 2),
+      calc(var(--tl-plot-width, 0px) - var(--tl-dock-w))
     )
   );
 }
@@ -26,24 +28,27 @@
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  height: 42px;
-  padding-bottom: 2px;
-  box-sizing: border-box;
+  height: 40px;
 }
 
+/* The tier sets the icon's size and opacity (280ms); 聚光 dims the whole item (180ms, on and off). */
 .tl-dock-item {
   --tl-dock-opacity: 1;
-  --tl-dock-dim: 1;
   flex: none;
   display: inline-flex;
   transform-origin: left bottom;
+  transition: opacity calc(180ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-dock-item.is-dimmed {
+  opacity: 0.25;
 }
 
 .tl-dock-item .software-icon {
   width: 22px;
   height: 22px;
   border-radius: 6px;
-  opacity: calc(var(--tl-dock-opacity) * var(--tl-dock-dim));
+  opacity: var(--tl-dock-opacity);
   transition:
     opacity calc(280ms * var(--motion-scale)) var(--ease),
     box-shadow calc(280ms * var(--motion-scale)) var(--ease);
@@ -69,14 +74,15 @@
   --tl-dock-opacity: 0.5;
 }
 
-/* The focused software: its identity colour as an outline and a soft glow, all round (no single-side bar). */
+/* The focused software: its identity colour as an outline and a soft glow, all round (no single-side bar). The
+   glow reaches 8px, the card's top padding, so it stays inside the card. */
 .tl-dock-item.is-focus .software-icon {
   width: 40px;
   height: 40px;
   border-radius: 10px;
   box-shadow:
     0 0 0 2px var(--tl-dock-color),
-    0 0 14px 2px color-mix(in srgb, var(--tl-dock-color) 55%, transparent);
+    0 0 6px 1px color-mix(in srgb, var(--tl-dock-color) 60%, transparent);
 }
 
 .tl-dock-item.is-focus .default-mark {
@@ -87,17 +93,12 @@
   --tl-dock-opacity: 0.5;
 }
 
-.tl-dock-item.is-dimmed {
-  --tl-dock-dim: 0.25;
-}
-
-.tl-dock-item.is-dimmed .software-icon {
-  transition-duration: calc(180ms * var(--motion-scale));
-}
-
+/* Level with the middle of the 28px icons. */
 .tl-dock-more {
   flex: none;
-  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
   margin-left: 2px;
   color: var(--ink-2);
   font-size: 12px;
@@ -112,7 +113,7 @@
 }
 
 .tl-dock-name {
-  margin-top: 2px;
+  margin-top: 3px;
   color: var(--ink);
   font-size: 13px;
   font-weight: 600;
@@ -123,17 +124,4 @@
   color: var(--ink-2);
   font-size: 12px;
   line-height: 15px;
-}
-
-/* Nothing runs (还没到, a blank with nothing running): the two lines alone, a shorter card. */
-.tl-dock-icons:empty {
-  display: none;
-}
-
-.tl-dock:has(.tl-dock-icons:empty) {
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  height: auto;
-  min-height: 48px;
 }

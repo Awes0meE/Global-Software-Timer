@@ -1,6 +1,8 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TimelineDock } from "../components/TimelineDock";
+import dockCss from "../components/TimelineDock.css?raw";
+import { parseRules } from "./support/css";
 import { at, timelineFixture } from "./support/timelineFixture";
 
 const originalMatchMedia = window.matchMedia;
@@ -122,6 +124,36 @@ describe("TimelineDock readouts", () => {
   });
 });
 
+describe("TimelineDock type and size", () => {
+  it("sets the clocks and counts of the readout in GST Num, not the words or the name", () => {
+    const { container } = render(<TimelineDock day={timelineFixture()} t={at(10, 15)} />);
+    expect(container.querySelector(".tl-dock-name")).not.toHaveClass("num");
+    const meta = container.querySelector(".tl-dock-meta")!;
+    expect(meta).not.toHaveClass("num");
+    expect(Array.from(meta.querySelectorAll(".num")).map((part) => part.textContent)).toEqual([
+      "10:00:00–11:00:00",
+      "3",
+      "2",
+    ]);
+  });
+
+  const rule = (selector: string) => parseRules(dockCss).rules.find((item) => item.selectors.includes(selector));
+
+  it("has a fixed size, so icons coming and going never move the card", () => {
+    const card = rule(".tl-dock")!.declarations;
+    expect(card["--tl-dock-w"]).toBe("376px");
+    expect(card.width).toBe("var(--tl-dock-w)");
+    expect(card.height).toBe("84px");
+    const { container } = render(<TimelineDock day={timelineFixture()} t={at(10, 15)} />);
+    expect(container.querySelector<HTMLElement>(".tl-dock")!.getAttribute("style")).toBeNull();
+  });
+
+  it("dims and undims under a spotlight over 180ms, apart from the tiers' 280ms", () => {
+    expect(rule(".tl-dock-item")!.declarations.transition).toBe("opacity calc(180ms * var(--motion-scale)) var(--ease)");
+    expect(rule(".tl-dock-item.is-dimmed")!.declarations).toEqual({ opacity: "0.25" });
+  });
+});
+
 describe("TimelineDock motion", () => {
   it("pops new icons in over 300ms and fades leaving ones out over 220ms, both × 动画速度", () => {
     const animate = mockAnimate();
@@ -158,6 +190,47 @@ describe("TimelineDock motion", () => {
     rerender(<TimelineDock day={day} t={at(11, 10)} />); // 编辑器 takes the focus from 浏览器: both swap places
     const options = animate.mock.calls.map((call) => (call as unknown[])[1] as KeyframeAnimationOptions);
     expect(options.filter((option) => option.duration === 280).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("measures nothing while the playhead moves within the same icons and tiers", () => {
+    const offsetLeft = vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockReturnValue(0);
+    const day = timelineFixture();
+    const { rerender } = render(<TimelineDock day={day} t={at(10, 15)} />);
+    const reads = offsetLeft.mock.calls.length;
+    rerender(<TimelineDock day={day} t={at(10, 20)} />);
+    rerender(<TimelineDock day={day} t={at(10, 25)} />);
+    expect(offsetLeft.mock.calls.length).toBe(reads);
+    rerender(<TimelineDock day={day} t={at(11, 10)} />);
+    expect(offsetLeft.mock.calls.length).toBeGreaterThan(reads);
+  });
+
+  it("slides +N without scaling its digits", () => {
+    const animate = mockAnimate();
+    const day = timelineFixture({ extra: 20 });
+    // jsdom has no layout: widths by tier (+N by its number, so it changes width too), left by the ones before.
+    const width = (node: Element) =>
+      node.classList.contains("tl-dock-more")
+        ? 10 + Number(node.textContent!.slice(1))
+        : node.classList.contains("is-focus")
+          ? 40
+          : node.classList.contains("is-window")
+            ? 28
+            : 22;
+    vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) {
+      return width(this);
+    });
+    vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) {
+      const before = Array.from(this.parentElement?.children ?? []).slice(0, Array.from(this.parentElement?.children ?? []).indexOf(this));
+      return before.reduce((sum, node) => sum + width(node) + 6, 0);
+    });
+    const { container, rerender } = render(<TimelineDock day={day} t={at(10, 15)} />);
+    const more = container.querySelector(".tl-dock-more")!;
+    rerender(<TimelineDock day={day} t={at(11, 45)} />); // the desktop: no 40px icon, +N moves left, +14 → +15
+    const slides = animate.mock.contexts
+      .map((context, index) => ({ context, keyframes: (animate.mock.calls[index] as unknown[])[0] as Keyframe[] }))
+      .filter((call) => call.context === more);
+    expect(slides).toHaveLength(1);
+    expect(String(slides[0].keyframes[0].transform)).toMatch(/^translateX\([-\d.]+px\)$/);
   });
 
   it.each([

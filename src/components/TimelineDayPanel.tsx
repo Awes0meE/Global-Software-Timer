@@ -3,9 +3,9 @@ import type { DurationFormat } from "../api";
 import { formatDurationZh } from "../i18n";
 import type { Viewport } from "../timeline/geometry";
 import { isEmptyDay, windowSummary, type TimelineDay } from "../timeline/model";
+import { useFrameView } from "../timeline/useFrameView";
 import { HelpPopover } from "./ActiveTimeHelpPopover";
 import { TimelineDock } from "./TimelineDock";
-import { useFrameView } from "./TimelineLedger";
 import { TimelineTrack } from "./TimelineTrack";
 import "./TimelinePanels.css";
 
@@ -20,7 +20,7 @@ export interface TimelineDayPanelProps {
   /** Epoch ms, controlled. */
   playhead: number;
   onPlayheadChange: (t: number) => void;
-  /** 聚光 (the ledger's), for the track and the dock. */
+  /** 聚光 (the ledger's), for the track and the dock; a key that is not software of the day counts as none. */
   spotlightKey?: string | null;
   /** 包含隐藏软件, controlled: the page reads the day again with the new value. */
   includeHidden: boolean;
@@ -61,6 +61,7 @@ export function TimelineDayPanel({
   }
 
   const empty = isEmptyDay(day);
+  const spot = spotlightKey !== null && day.software.has(spotlightKey) ? spotlightKey : null;
   return (
     <>
       {warning}
@@ -98,8 +99,8 @@ export function TimelineDayPanel({
               onViewChange={onViewChange}
               playhead={playhead}
               onPlayheadChange={onPlayheadChange}
-              spotlightKey={spotlightKey}
-              dock={<TimelineDock day={day} t={playhead} spotlightKey={spotlightKey} />}
+              spotlightKey={spot}
+              dock={<TimelineDock day={day} t={playhead} spotlightKey={spot} />}
             />
           </div>
         )}
@@ -110,15 +111,14 @@ export function TimelineDayPanel({
 
 /** `专注 · 其中活跃 · 挂机 · 切换` of the view, recounted at most once a frame; none before per-segment collection. */
 function DaySummary({ day, view, durationFormat }: { day: TimelineDay; view: Viewport; durationFormat: DurationFormat }) {
-  const { start, end } = useFrameView(view);
+  const { start, end } = useFrameView(view, day);
   const summary = useMemo(() => windowSummary(day, start, end), [day, start, end]);
   if (!summary) return null;
-  const duration = (seconds: number) => formatDurationZh(seconds, durationFormat);
+  const duration = (seconds: number) => <span className="num">{formatDurationZh(seconds, durationFormat)}</span>;
   return (
-    <span className="tl-day-summary num">
-      {`专注 ${duration(summary.focusSeconds)} · 其中活跃 ${duration(summary.activeSeconds)} · 挂机 ${duration(
-        summary.idleSeconds,
-      )} · 切换 ${summary.switches} 次`}
+    <span className="tl-day-summary">
+      专注 {duration(summary.focusSeconds)} · 其中活跃 {duration(summary.activeSeconds)} · 挂机{" "}
+      {duration(summary.idleSeconds)} · 切换 <span className="num">{summary.switches}</span> 次
     </span>
   );
 }

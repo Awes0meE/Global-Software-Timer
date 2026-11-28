@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DurationFormat } from "../api";
 import { TimelineDayPanel } from "../components/TimelineDayPanel";
+import { TimelineLedger } from "../components/TimelineLedger";
 import type { Viewport } from "../timeline/geometry";
 import type { TimelineDay } from "../timeline/model";
 import { at, BANNED_WORDS, DAY_END, DAY_START, timelineFixture } from "./support/timelineFixture";
@@ -19,12 +20,14 @@ afterEach(() => {
 function setup({
   day = timelineFixture(),
   readFailed = false,
+  spotlightKey = null,
   view = { start: DAY_START, end: DAY_END },
   includeHidden = false,
   durationFormat = "decimal_hours",
 }: {
   day?: TimelineDay | null;
   readFailed?: boolean;
+  spotlightKey?: string | null;
   view?: Viewport;
   includeHidden?: boolean;
   durationFormat?: DurationFormat;
@@ -37,7 +40,7 @@ function setup({
     onViewChange: vi.fn(),
     playhead: at(10, 15),
     onPlayheadChange: vi.fn(),
-    spotlightKey: null,
+    spotlightKey,
     includeHidden,
     onIncludeHiddenChange,
     durationFormat,
@@ -46,21 +49,32 @@ function setup({
   return { ...result, props, onIncludeHiddenChange };
 }
 
+const summaryText = () => document.querySelector(".tl-day-summary")?.textContent;
+
 describe("TimelineDayPanel head", () => {
   it("titles the panel and sums the view: 专注 · 其中活跃 · 挂机 · 切换", () => {
     setup();
     expect(screen.getByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
-    expect(screen.getByText("专注 3.0小时 · 其中活跃 2.5小时 · 挂机 0.5小时 · 切换 5 次")).toBeInTheDocument();
+    expect(summaryText()).toBe("专注 3.0小时 · 其中活跃 2.5小时 · 挂机 0.5小时 · 切换 5 次");
+    // GST Num only on the numbers.
+    const summary = document.querySelector(".tl-day-summary")!;
+    expect(summary).not.toHaveClass("num");
+    expect(Array.from(summary.querySelectorAll(".num")).map((part) => part.textContent)).toEqual([
+      "3.0小时",
+      "2.5小时",
+      "0.5小时",
+      "5",
+    ]);
   });
 
   it("sums only the view, in the duration format setting", () => {
     setup({ view: { start: at(10), end: at(11) }, durationFormat: "hours_minutes" });
-    expect(screen.getByText("专注 1小时 · 其中活跃 30分钟 · 挂机 30分钟 · 切换 1 次")).toBeInTheDocument();
+    expect(summaryText()).toBe("专注 1小时 · 其中活跃 30分钟 · 挂机 30分钟 · 切换 1 次");
   });
 
   it("has no summary before per-segment collection", () => {
     setup({ day: timelineFixture({ status: "before_collection" }) });
-    expect(screen.queryByText(/专注 .*切换/)).toBeNull();
+    expect(summaryText()).toBeUndefined();
     expect(screen.getByRole("slider")).toBeInTheDocument();
   });
 
@@ -91,6 +105,51 @@ describe("TimelineDayPanel head", () => {
     const dock = container.querySelector(".tl-track-dock .tl-dock");
     expect(dock).not.toBeNull();
     expect(dock).toHaveTextContent("浏览器");
+  });
+});
+
+describe("TimelineDayPanel spotlight", () => {
+  it("dims the dock's other icons under a spotlight", () => {
+    const { container } = setup({ spotlightKey: "app:editor" });
+    expect(container.querySelectorAll(".tl-dock-item.is-dimmed")).toHaveLength(2);
+  });
+
+  it("treats a key that is not software of the day as no spotlight", () => {
+    const { container } = setup({ spotlightKey: "app:hidden" });
+    expect(container.querySelectorAll(".tl-dock-item")).toHaveLength(3);
+    expect(container.querySelectorAll(".tl-dock-item.is-dimmed")).toHaveLength(0);
+  });
+
+  it("lets Esc close the open ? first and cancel the spotlight only on the next Esc", () => {
+    const onSpotlightChange = vi.fn();
+    const day = timelineFixture();
+    render(
+      <>
+        <TimelineDayPanel
+          day={day}
+          view={{ start: DAY_START, end: DAY_END }}
+          onViewChange={vi.fn()}
+          playhead={at(10, 15)}
+          onPlayheadChange={vi.fn()}
+          spotlightKey="app:browser"
+          includeHidden={false}
+          onIncludeHiddenChange={vi.fn()}
+        />
+        <TimelineLedger
+          day={day}
+          view={{ start: DAY_START, end: DAY_END }}
+          spotlightKey="app:browser"
+          onSpotlightChange={onSpotlightChange}
+        />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "全天轨迹怎么看" }));
+    expect(screen.getByRole("dialog", { name: "全天轨迹怎么看？" })).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: "全天轨迹怎么看？" })).toBeNull();
+    expect(onSpotlightChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(onSpotlightChange).toHaveBeenLastCalledWith(null);
   });
 });
 

@@ -1,15 +1,18 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, useEffect, useMemo, useRef, type CSSProperties } from "react";
 import type { DurationFormat } from "../api";
-import { formatClock, formatDurationZh } from "../i18n";
+import { formatDurationZh } from "../i18n";
 import type { Viewport } from "../timeline/geometry";
 import {
+  clockLabel,
   isEmptyDay,
   ledgerForWindow,
   longestActiveBlocks,
+  softwareName,
   switchSummary,
   windowRangeLabel,
   type TimelineDay,
 } from "../timeline/model";
+import { useFrameView } from "../timeline/useFrameView";
 import { SoftwareIcon } from "./SoftwareIcon";
 import "./TimelinePanels.css";
 
@@ -19,41 +22,18 @@ export interface TimelineLedgerProps {
   /** The track's visible window; the ledger and its summary lines follow it, recounted at most once a frame. */
   view: Viewport;
   durationFormat?: DurationFormat;
-  /** 聚光, controlled: the software kept as drawn on the track and in the dock. */
-  spotlightKey: string | null;
   /**
-   * A row's click (the key, or null on the spotlit row), Esc anywhere on the page and a change of date (a new
-   * `day.date`) ask for a change; the page applies it.
+   * 聚光, controlled: the software kept as drawn on the track and in the dock. The page must clear it itself
+   * when it changes the date (the ledger may be unmounted while the new day loads); the ledger also asks for
+   * null when it sees another `day.date`, and when the key is not software of the day (包含隐藏软件 turned off
+   * while a hidden app was spotlit).
    */
+  spotlightKey: string | null;
+  /** A row's click (its key, or null on the spotlit row), Esc anywhere on the page, and the cases above. */
   onSpotlightChange: (key: string | null) => void;
 }
 
-/**
- * The view at most once a frame: the first value at once, then during a wheel or drag the latest value on the
- * next animation frame, so the ledger is recounted at most once per frame (spec 视窗台账 重算).
- */
-export function useFrameView(view: Viewport): Viewport {
-  const [shown, setShown] = useState(view);
-  const latest = useRef(view);
-  latest.current = view;
-  const frame = useRef(0);
-  useEffect(() => {
-    if (frame.current !== 0) return;
-    if (shown.start === view.start && shown.end === view.end) return;
-    frame.current = requestAnimationFrame(() => {
-      frame.current = 0;
-      setShown(latest.current);
-    });
-  });
-  useEffect(() => () => cancelAnimationFrame(frame.current), []);
-  return shown;
-}
-
 const BEFORE_COLLECTION_HINT = "这一天还没窗口记录，运行含后台运行";
-
-/** `HH:MM`, and 24:00 at the day's end. */
-const clockAt = (day: TimelineDay, t: number) => (t >= day.dayEnd ? "24:00" : formatClock(t, false));
-const nameOf = (day: TimelineDay, key: string) => day.software.get(key)?.name ?? key;
 
 /**
  * 视窗台账: a table of the software in the view (软件 / 专注 / 其中活跃 / 窗口 / 切换进入; before per-segment
@@ -67,7 +47,7 @@ export function TimelineLedger({
   spotlightKey,
   onSpotlightChange,
 }: TimelineLedgerProps) {
-  const { start: a, end: b } = useFrameView(view);
+  const { start: a, end: b } = useFrameView(view, day);
   const ledger = useMemo(() => ledgerForWindow(day, a, b), [day, a, b]);
   const switches = useMemo(() => switchSummary(day, a, b), [day, a, b]);
   const blocks = useMemo(() => longestActiveBlocks(day, a, b), [day, a, b]);
@@ -88,13 +68,13 @@ export function TimelineLedger({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [spotlit]);
 
-  // Another date cancels it; a refresh of the same date keeps it.
+  // Another date cancels it, and so does a day without that software; a refresh of the same date keeps it.
   const shownDate = useRef(day.date);
   useEffect(() => {
-    if (shownDate.current === day.date) return;
+    const dateChanged = shownDate.current !== day.date;
     shownDate.current = day.date;
-    if (spotlit) change.current(null);
-  }, [day.date, spotlit]);
+    if (spotlightKey !== null && (dateChanged || !day.software.has(spotlightKey))) change.current(null);
+  }, [day, spotlightKey]);
 
   if (isEmptyDay(day)) return null;
 
@@ -159,22 +139,31 @@ export function TimelineLedger({
         </div>
       )}
       {switches && (
-        <div className="tl-ledger-foot num">
+        <div className="tl-ledger-foot">
           <p>
-            {`切换 ${switches.count} 次`}
-            {switches.pairs.length > 0 &&
-              ` · 最常见：${switches.pairs
-                .map((pair) => `${nameOf(day, pair.keys[0])} ⇄ ${nameOf(day, pair.keys[1])} ${pair.count} 次`)
-                .join("、")}`}
+            切换 <span className="num">{switches.count}</span> 次
+            {switches.pairs.length > 0 && " · 最常见："}
+            {switches.pairs.map((pair, index) => (
+              <Fragment key={pair.keys.join("\u0000")}>
+                {index > 0 && "、"}
+                {softwareName(day, pair.keys[0])} ⇄ {softwareName(day, pair.keys[1])}{" "}
+                <span className="num">{pair.count}</span> 次
+              </Fragment>
+            ))}
           </p>
           {blocks && blocks.length > 0 && (
             <p>
-              {`最长一段连续专注：${blocks
-                .map(
-                  (block) =>
-                    `${nameOf(day, block.key)} ${clockAt(day, block.start)}–${clockAt(day, block.end)}，${duration(block.seconds)}`,
-                )
-                .join(" · ")}`}
+              最长一段连续专注：
+              {blocks.map((block, index) => (
+                <Fragment key={`${block.key}@${block.start}`}>
+                  {index > 0 && " · "}
+                  {softwareName(day, block.key)}{" "}
+                  <span className="num">
+                    {clockLabel(day, block.start)}–{clockLabel(day, block.end)}
+                  </span>
+                  ，<span className="num">{duration(block.seconds)}</span>
+                </Fragment>
+              ))}
             </p>
           )}
         </div>

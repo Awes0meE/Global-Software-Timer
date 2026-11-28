@@ -279,7 +279,10 @@ export function isEmptyDay(day: TimelineDay): boolean {
   return day.segments.length === 0 && day.running.size === 0;
 }
 
-const nameOf = (day: TimelineDay, key: string) => day.software.get(key)?.name ?? key;
+/** A software's display name on the day, or its key when the day does not name it. */
+export function softwareName(day: TimelineDay, key: string): string {
+  return day.software.get(key)?.name ?? key;
+}
 
 // ---------------------------------------------------------------------------------------------------------------
 // Lookups
@@ -358,8 +361,12 @@ export function formatReadoutClock(day: TimelineDay, t: number): string {
 
 /** The ledger title's range, `09:00 – 15:00`; the day's end reads 24:00. */
 export function windowRangeLabel(day: TimelineDay, a: number, b: number): string {
-  const end = b === day.dayEnd ? "24:00" : formatClock(b, false);
-  return `${formatClock(a, false)} – ${end}`;
+  return `${clockLabel(day, a)} – ${clockLabel(day, b)}`;
+}
+
+/** `HH:MM` of an instant in the day; the day's end reads 24:00. */
+export function clockLabel(day: TimelineDay, t: number): string {
+  return t >= day.dayEnd ? "24:00" : formatClock(t, false);
 }
 
 const collectionStartLabel = (day: TimelineDay) => formatClock(day.segmentsFrom, false);
@@ -755,8 +762,18 @@ function endingAt(items: Interval[], t: number): number {
   return last;
 }
 
-/** What the dock shows at t: icons by tier and the two readout lines. */
+/** The last answer, so the track's slider text and the dock read the playhead once per move. */
+let lastDock: { day: TimelineDay; t: number; state: DockState } | null = null;
+
+/** What the dock shows at t: icons by tier and the two readout lines. Asked twice in a row, the same object. */
 export function dockAt(day: TimelineDay, t: number): DockState {
+  if (lastDock && lastDock.day === day && lastDock.t === t) return lastDock.state;
+  const state = computeDock(day, t);
+  lastDock = { day, t, state };
+  return state;
+}
+
+function computeDock(day: TimelineDay, t: number): DockState {
   if (t > day.generatedAt) {
     return {
       status: "future",
@@ -805,12 +822,12 @@ export function dockAt(day: TimelineDay, t: number): DockState {
   if (segment.focusHidden) return { status: "hidden", ...running, line1: "已隐藏软件", line2: range };
   if (focusKey === null) return { status: "desktop", ...running, line1: "桌面或未识别软件", line2: range };
   if (!segment.isActive) {
-    return { status: "idle", ...running, line1: `挂机 · ${nameOf(day, focusKey)}`, line2: range };
+    return { status: "idle", ...running, line1: `挂机 · ${softwareName(day, focusKey)}`, line2: range };
   }
   return {
     status: "focus",
     ...running,
-    line1: nameOf(day, focusKey),
+    line1: softwareName(day, focusKey),
     line2: `${range} · 运行 ${running.runningCount} 个 · 窗口 ${running.windowCount ?? 0} 个`,
   };
 }
