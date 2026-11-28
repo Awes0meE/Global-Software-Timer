@@ -1,0 +1,140 @@
+/* 全天轨迹 (v0.5.0): the canvas draws the bands and lanes; rows are placed by TimelineTrack.tsx. */
+.tl-track {
+  position: relative;
+  display: grid;
+  grid-template-columns: 124px minmax(0, 1fr);
+  border-radius: var(--radius-screen);
+  outline: none;
+}
+
+.tl-track:focus-visible {
+  box-shadow: var(--focus);
+}
+
+.tl-track-labels {
+  position: relative;
+  min-width: 0;
+}
+
+.tl-row-label,
+.tl-lane-label,
+.tl-lane-more {
+  position: absolute;
+  left: 0;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  color: var(--ink-2);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+.tl-lane-label {
+  gap: 8px;
+  transition: opacity calc(180ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-lane-label.is-dimmed {
+  opacity: 0.25;
+}
+
+.tl-lane-label > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tl-lane-label .software-icon {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+
+.tl-lane-label .default-mark {
+  font-size: 11px;
+}
+
+.tl-lane-more {
+  padding-left: 26px;
+  color: var(--muted);
+}
+
+.tl-track-plot {
+  position: relative;
+  min-width: 0;
+  touch-action: none;
+}
+
+.tl-track-plot.is-dragging {
+  cursor: grabbing;
+}
+
+.tl-track-plot canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  width: 100%;
+}
+
+.tl-track-dock {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.tl-track-playhead,
+.tl-track-now,
+.tl-track-trail {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.tl-track-playhead {
+  top: 0;
+  z-index: 2;
+  width: 0;
+  border-left: 1.5px solid var(--ink);
+  margin-left: -0.75px;
+}
+
+.tl-track-chip {
+  position: absolute;
+  top: 3px;
+  left: 0;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--glass-solid);
+  font: 500 11px/1.3 var(--font-num);
+  white-space: nowrap;
+}
+
+.tl-track-now {
+  z-index: 1;
+  width: 0;
+  border-left: 1.5px solid var(--signal);
+  margin-left: -0.75px;
+}
+
+.tl-track-now .lamp {
+  position: absolute;
+  top: -4px;
+  left: -4.75px;
+}
+
+.tl-track-trail {
+  z-index: 1;
+  width: 0;
+  opacity: 0;
+  background: linear-gradient(to right, transparent, color-mix(in srgb, var(--ink) 22%, transparent));
+}
+
+.tl-track-trail.is-leftward {
+  background: linear-gradient(to left, transparent, color-mix(in srgb, var(--ink) 22%, transparent));
+}
