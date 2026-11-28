@@ -855,3 +855,50 @@ describe("formatReadoutClock", () => {
     expect(formatReadoutClock(day, Date.UTC(2026, 10, 1, 17))).toBe("12:00:00");
   });
 });
+
+describe("review fixes", () => {
+  it("reads the blank at the day's first instant", () => {
+    const day = parseTimeline(
+      summary({ segments: [{ start: at(8), end: at(9), key: "app:a", reason: "tracker_started" }] }),
+    );
+    const dock = dockAt(day, at(0));
+    expect(dock.status).toBe("blank");
+    expect(dock.line1).toBe(dockAt(day, at(0, 0, 1)).line1);
+    expect(dock.line2).toBe("00:00:00–08:00:00");
+  });
+
+  it("counts a segment returned whole across midnight in full over the whole day", () => {
+    const day = parseTimeline(
+      summary({ segments: [{ start: at(0) - HOUR, end: at(1), seconds: 7200, key: "app:a", reason: "tracker_started" }] }),
+    );
+    const row = ledgerForWindow(day, at(0), DAY_END).rows[0];
+    expect(row.focusSeconds).toBe(7200);
+    expect(row.activeSeconds).toBe(7200);
+  });
+
+  it("reads the segment that ends at the playhead after a clock rollback", () => {
+    const day = parseTimeline(
+      summary({
+        segments: [
+          { start: at(22), end: at(23), key: "app:a", reason: "tracker_started" },
+          { start: at(22, 10), end: at(22, 30), key: "app:b", reason: "clock_rollback" },
+        ],
+      }),
+    );
+    expect(dockAt(day, at(23)).line2).toContain("本段 22:00:00–23:00:00");
+  });
+
+  it("sums 其中活跃 over the whole day to the fixture's active seconds", () => {
+    const day = mainDay();
+    const rows = ledgerForWindow(day, at(0), DAY_END).rows;
+    const desktopActive = MAIN_SEGMENTS.filter((row) => row.key === null && (row.active ?? true)).reduce(
+      (sum, row) => sum + (row.seconds ?? (row.end - row.start) / 1000),
+      0,
+    );
+    const active = MAIN_SEGMENTS.filter((row) => row.active ?? true).reduce(
+      (sum, row) => sum + (row.seconds ?? (row.end - row.start) / 1000),
+      0,
+    );
+    expect(rows.reduce((sum, row) => sum + row.activeSeconds, 0) + desktopActive).toBe(active);
+  });
+});

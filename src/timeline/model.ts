@@ -318,8 +318,13 @@ function overlapSeconds(intervals: Interval[], a: number, b: number): number {
   return total / 1000;
 }
 
-/** A segment's credited seconds inside [a, b), in proportion to the part of its span inside. */
-function shareOf(segment: Interval & { seconds: number }, a: number, b: number): number {
+/**
+ * A segment's credited seconds inside [a, b), in proportion to the part of its span inside. A window edge at the
+ * day's edge is open, so a segment the command returns whole across midnight (a time-zone change) counts in full.
+ */
+function shareOf(segment: Interval & { seconds: number }, a: number, b: number, day: TimelineDay): number {
+  if (a <= day.dayStart) a = -Infinity;
+  if (b >= day.dayEnd) b = Infinity;
   const length = segment.end - segment.start;
   if (length <= 0) return segment.start >= a && segment.start < b ? segment.seconds : 0;
   const overlap = Math.min(segment.end, b) - Math.max(segment.start, a);
@@ -475,7 +480,7 @@ export function ledgerForWindow(day: TimelineDay, a: number, b: number): Ledger 
 
   for (const segment of day.segments) {
     if (segment.focusKey === null) continue;
-    const seconds = shareOf(segment, a, b);
+    const seconds = shareOf(segment, a, b, day);
     const switchIn = segment.startReason === "focus_changed" && segment.start >= a && segment.start < b;
     if (seconds <= 0 && !switchIn) continue;
     const row = rowFor(segment.focusKey);
@@ -514,7 +519,7 @@ export function windowSummary(day: TimelineDay, a: number, b: number): WindowSum
   const summary: WindowSummary = { focusSeconds: 0, activeSeconds: 0, idleSeconds: 0, switches: 0 };
   for (const segment of day.segments) {
     if (segment.startReason === "focus_changed" && segment.start >= a && segment.start < b) summary.switches += 1;
-    const seconds = shareOf(segment, a, b);
+    const seconds = shareOf(segment, a, b, day);
     if (seconds <= 0) continue;
     if (segment.focusKey !== null) {
       summary.focusSeconds += seconds;
@@ -577,7 +582,7 @@ export function longestActiveBlocks(day: TimelineDay, a: number, b: number): Act
   const blocks: ActiveBlock[] = [];
   for (const segment of day.segments) {
     if (segment.focusKey === null || !segment.isActive) continue;
-    const seconds = shareOf(segment, a, b);
+    const seconds = shareOf(segment, a, b, day);
     if (seconds <= 0) continue;
     blocks.push({ key: segment.focusKey, start: Math.max(segment.start, a), end: Math.min(segment.end, b), seconds });
   }
@@ -736,6 +741,15 @@ function runningItems(day: TimelineDay, t: number, focusKey: string | null, idle
   };
 }
 
+/** The last row (by start, at most 64 back) ending within 1 s before t, else the last row starting at or before t. */
+function endingAt(items: Interval[], t: number): number {
+  const last = upperBound(items, t) - 1;
+  for (let index = last; index >= 0 && index > last - 64; index -= 1) {
+    if (items[index].end >= t - 1000) return index;
+  }
+  return last;
+}
+
 /** What the dock shows at t: icons by tier and the two readout lines. */
 export function dockAt(day: TimelineDay, t: number): DockState {
   if (t > day.generatedAt) {
@@ -744,7 +758,7 @@ export function dockAt(day: TimelineDay, t: number): DockState {
       items: [],
       overflow: 0,
       runningCount: 0,
-      windowCount: 0,
+      windowCount: null,
       line1: "还没到这个时刻",
       line2: "—",
     };
@@ -760,13 +774,16 @@ export function dockAt(day: TimelineDay, t: number): DockState {
   const lookup = liveInstant(day, t);
   let index = lastCovering(day.segments, day.segmentMaxEnd, lookup);
   if (index < 0) {
-    const blank = blanksForDay(day).find((item) => item.start < t && t <= item.end);
+    // Blanks are (start, end]: an instant on a segment's end belongs to that segment. The day's first instant has
+    // nothing before it, so a blank starting there includes it.
+    const blank = blanksForDay(day).find((item) => (item.start < t || t === day.dayStart) && t <= item.end);
     if (blank) {
       const range = `${formatReadoutClock(day, blank.start)}–${formatReadoutClock(day, blank.end)}`;
       return { status: "blank", ...runningItems(day, t, null, false), line1: blank.label, line2: range };
     }
-    // A seam under 1 s, or the end of the last segment: read the segment just before.
-    index = upperBound(day.segments, lookup) - 1;
+    // A seam under 1 s, or the end of the last segment: read the segment that ends there, or else the one just
+    // before. After a clock rollback the last row by start may end earlier than one before it.
+    index = endingAt(day.segments, lookup);
     if (index < 0) {
       return { status: "blank", ...runningItems(day, t, null, false), line1: NOT_RECORDING.label, line2: "—" };
     }
@@ -774,7 +791,7 @@ export function dockAt(day: TimelineDay, t: number): DockState {
 
   const segment = day.segments[index];
   let focusIndex = lastCovering(day.focusSegments, day.focusMaxEnd, lookup);
-  if (focusIndex < 0) focusIndex = upperBound(day.focusSegments, lookup) - 1;
+  if (focusIndex < 0) focusIndex = endingAt(day.focusSegments, lookup);
   const band: Interval = day.focusSegments[focusIndex] ?? segment;
   const range = `本段 ${formatReadoutClock(day, band.start)}–${formatReadoutClock(day, band.end)}`;
   const focusKey = segment.focusHidden ? null : segment.focusKey;
