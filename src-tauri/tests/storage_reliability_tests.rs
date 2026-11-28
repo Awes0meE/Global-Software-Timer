@@ -321,10 +321,7 @@ fn schema_3_database_from_before_tray_time_gains_the_column_and_keeps_recording(
         .unwrap();
     assert_eq!(
         rows,
-        vec![
-            ("old".into(), 30, 10, None),
-            ("new".into(), 5, 5, Some(5)),
-        ]
+        vec![("old".into(), 30, 10, None), ("new".into(), 5, 5, Some(5)),]
     );
     assert_eq!(
         conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
