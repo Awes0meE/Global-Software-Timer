@@ -282,6 +282,58 @@ fn legacy_runtime_columns_are_added_without_losing_aggregates() {
 }
 
 #[test]
+fn schema_3_database_from_before_tray_time_gains_the_column_and_keeps_recording() {
+    // A v0.4.8 database: schema 3, every table, but no tray_seconds column.
+    let file = NamedTempFile::new().unwrap();
+    {
+        let store = Store::open(file.path()).unwrap();
+        store.migrate().unwrap();
+    }
+    let conn = Connection::open(file.path()).unwrap();
+    conn.execute_batch(
+        "ALTER TABLE daily_software_runtime_usage DROP COLUMN tray_seconds;
+         INSERT INTO software_identities (identity_key, display_name, process_name, representative_executable_path)
+             VALUES ('old', 'Old', 'old.exe', 'C:\\Old.exe'), ('new', 'New', 'new.exe', 'C:\\New.exe');
+         INSERT INTO daily_software_runtime_usage
+             (usage_date, identity_key, foreground_seconds, background_seconds, first_recorded_at, last_recorded_at)
+             VALUES ('2026-11-27', 'old', 30, 10, '2026-11-27T01:00:00+00:00', '2026-11-27T02:00:00+00:00');
+         PRAGMA user_version = 3;",
+    )
+    .unwrap();
+
+    let store = Store::open(file.path()).unwrap();
+    store.migrate().unwrap();
+    let at = chrono::Utc::now();
+    let day = chrono::NaiveDate::from_ymd_opt(2026, 11, 28).unwrap();
+    store
+        .increment_daily_software_runtime_split(day, "new", 5, 5, 5, at)
+        .unwrap();
+
+    let rows: Vec<(String, i64, i64, Option<i64>)> = conn
+        .prepare(
+            "SELECT identity_key, foreground_seconds, background_seconds, tray_seconds
+             FROM daily_software_runtime_usage ORDER BY usage_date",
+        )
+        .unwrap()
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(
+        rows,
+        vec![
+            ("old".into(), 30, 10, None),
+            ("new".into(), 5, 5, Some(5)),
+        ]
+    );
+    assert_eq!(
+        conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
+            .unwrap(),
+        3
+    );
+}
+
+#[test]
 fn summaries_work_on_read_only_connections_and_preserve_lifetime_totals() {
     let file = NamedTempFile::new().unwrap();
     let store = Store::open(file.path()).unwrap();

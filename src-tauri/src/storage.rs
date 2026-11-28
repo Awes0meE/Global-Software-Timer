@@ -152,6 +152,9 @@ impl Store {
             self.conn
                 .pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
+        // Columns added in place without a schema bump (v0.4.9 tray_seconds) must reach every
+        // existing database, not only one built from version 0.
+        self.ensure_daily_software_runtime_usage_columns()?;
         self.maintain_software_identities()?;
         transaction.commit()
     }
