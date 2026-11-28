@@ -24,6 +24,7 @@ import {
   getDashboardSummary,
   getMilestoneSoftware,
   getStatisticsExport,
+  getTimelineSummary,
   pickSettingsImport,
   revealSavedFile,
   saveBinaryExport,
@@ -38,6 +39,7 @@ import {
   setDurationFormatPreference,
   setThemePreference,
   setUiPreference,
+  TIMELINE_INVALID_DATE,
 } from "../api";
 import { ACCENT_IDS, EINK_IDS, START_PAGE_IDS } from "../appearancePresets";
 
@@ -141,6 +143,38 @@ describe("api date browsing", () => {
     await expect(getCalendarSummary()).resolves.toBe(summary);
 
     expect(mockInvoke).toHaveBeenCalledWith("get_calendar_summary");
+  });
+});
+
+describe("api timeline", () => {
+  afterEach(() => {
+    mockInvoke.mockReset();
+  });
+
+  it("reads one day's timeline with the hidden-software switch", async () => {
+    const summary = { date: "2026-11-27", day_status: "collected" };
+    mockInvoke.mockResolvedValue(summary);
+
+    await expect(getTimelineSummary({ date: "2026-11-27", includeHidden: false })).resolves.toBe(summary);
+    await getTimelineSummary({ date: "2026-11-28", includeHidden: true });
+
+    expect(mockInvoke).toHaveBeenNthCalledWith(1, "get_timeline_summary", {
+      date: "2026-11-27",
+      includeHidden: false,
+    });
+    expect(mockInvoke).toHaveBeenNthCalledWith(2, "get_timeline_summary", {
+      date: "2026-11-28",
+      includeHidden: true,
+    });
+  });
+
+  it("passes the timeline_invalid_date error through", async () => {
+    mockInvoke.mockRejectedValue("timeline_invalid_date");
+
+    await expect(getTimelineSummary({ date: "2026-2-30", includeHidden: false })).rejects.toBe(
+      TIMELINE_INVALID_DATE,
+    );
+    expect(TIMELINE_INVALID_DATE).toBe("timeline_invalid_date");
   });
 });
 

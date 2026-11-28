@@ -370,6 +370,109 @@ export async function getMilestoneSoftware(includeHidden: boolean): Promise<Mile
   return invoke<MilestoneSoftware[]>("get_milestone_software", { includeHidden });
 }
 
+// ---------------------------------------------------------------------------
+// Timeline (v0.3.1 command, first read by the v0.5.0 page). Field for field the
+// DTOs of `get_timeline_summary` in src-tauri/src/commands.rs. Dates are local
+// `YYYY-MM-DD`; instants are millisecond RFC 3339 ending in `+00:00`.
+
+/** Rejection of `get_timeline_summary` for a date that is not a strict `YYYY-MM-DD`. */
+export const TIMELINE_INVALID_DATE = "timeline_invalid_date";
+
+/** `before_collection`: before the first segment's day, or no segments at all; `collection_started`: that day. */
+export type TimelineDayStatus = "before_collection" | "collection_started" | "collected";
+
+/** Why a segment was opened instead of extending the one before it. */
+export type TimelineStartReason =
+  | "tracker_started"
+  | "scan_gap"
+  | "clock_rollback"
+  | "day_changed"
+  | "focus_changed"
+  | "activity_changed";
+
+/** One stored row, ordered by `start, id`. After a clock rollback rows can overlap in time. */
+export interface TimelineSegment {
+  start: string;
+  end: string;
+  /** Credited whole seconds: the basis of every sum (may differ from `end - start` by under a second). */
+  seconds: number;
+  /** Null for the desktop or an uncounted foreground, and for hidden software when `focus_hidden`. */
+  focus_identity_key: string | null;
+  /** True only when hidden software is excluded and this row's focus was hidden software. */
+  focus_hidden: boolean;
+  is_active: boolean;
+  start_reason: TimelineStartReason;
+}
+
+/** The focus band: `activity_changed` rows joined into the row before them by id. */
+export interface TimelineFocusSegment {
+  start: string;
+  end: string;
+  seconds: number;
+  focus_identity_key: string | null;
+  focus_hidden: boolean;
+}
+
+/** The active band: `focus_changed` rows with the same activity joined into the row before them by id. */
+export interface TimelineActiveSegment {
+  start: string;
+  end: string;
+  seconds: number;
+  is_active: boolean;
+}
+
+/** A union of the identity's sessions clipped to the day; `open` while any of them is still open. */
+export interface TimelineRunningInterval {
+  start: string;
+  end: string;
+  open: boolean;
+}
+
+/** A union (1 s tolerance) of the identity's window spans clipped to the day. */
+export interface TimelineWindowInterval {
+  start: string;
+  end: string;
+}
+
+/** Ordered by `identity_key`. Before collection `window_intervals` is empty (not recorded) and `window_seconds` 0. */
+export interface TimelineRunningSoftware {
+  identity_key: string;
+  intervals: TimelineRunningInterval[];
+  window_intervals: TimelineWindowInterval[];
+  /** Credited window seconds of the day, unclipped: the day's `foreground_seconds`. */
+  window_seconds: number;
+}
+
+/** Every identity named in `segments` or `running`, ordered by `identity_key`. */
+export interface TimelineSoftware {
+  identity_key: string;
+  display_name: string;
+  icon_url: string | null;
+  is_hidden: boolean;
+}
+
+export interface TimelineSummary {
+  date: string;
+  day_start: string;
+  day_end: string;
+  generated_at: string;
+  day_status: TimelineDayStatus;
+  /** The first segment ever written, on every day; null on a database without segments. */
+  collection_started_at: string | null;
+  /** The earliest day with any record (the calendar's data start); null on an empty database. */
+  first_recorded_date: string | null;
+  segments: TimelineSegment[];
+  focus_segments: TimelineFocusSegment[];
+  active_segments: TimelineActiveSegment[];
+  running: TimelineRunningSoftware[];
+  software: TimelineSoftware[];
+}
+
+/** Rejects with TIMELINE_INVALID_DATE for a malformed date. Hidden software is masked unless `includeHidden`. */
+export async function getTimelineSummary(args: { date: string; includeHidden: boolean }): Promise<TimelineSummary> {
+  return invoke<TimelineSummary>("get_timeline_summary", { date: args.date, includeHidden: args.includeHidden });
+}
+
 export async function addFocusedSoftwareIdentities(identityKeys: string[]): Promise<void> {
   return invoke("add_focused_software_identities", { identityKeys });
 }
