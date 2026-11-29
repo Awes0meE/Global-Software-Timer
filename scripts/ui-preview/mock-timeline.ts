@@ -13,6 +13,7 @@
 //   4 days ago   empty
 //   older        before_collection with running intervals on the calendar's recorded days, else empty
 //   ?stress      today is 5000 rows, for performance checks only
+// On collected days software also starts and stops (`comeAndGo`), so 未运行 shows on the lanes.
 // The summary is built from raw rows the way src-tauri/src/commands.rs builds it: hidden focus
 // masked, rows ordered by start, bands merged by write order, sessions and windows unioned.
 import type {
@@ -347,7 +348,7 @@ function beforeCollectionPlan(day: number, recordedSeconds: number): PlanDay {
 
 // --- Raw rows in milliseconds, then the command's summary ----------------------
 
-interface RawSegment {
+export interface RawSegment {
   start: number;
   end: number;
   seconds: number;
@@ -356,14 +357,14 @@ interface RawSegment {
   reason: TimelineStartReason;
 }
 
-interface RawSpan {
+export interface RawSpan {
   key: string;
   start: number;
   end: number;
   open: boolean;
 }
 
-interface RawDay {
+export interface RawDay {
   segments: RawSegment[];
   sessions: RawSpan[];
   windows: RawSpan[];
@@ -392,6 +393,175 @@ function materialize(plan: PlanDay, dayStart: number, scale: number, cut: number
       return span ? [{ key: item.key, ...span, open: live && span.end >= lastTick }] : [];
     });
   return { segments, sessions: spans(plan.sessions), windows: spans(plan.windows) };
+}
+
+// --- Software that starts and stops ---------------------------------------------
+//
+// The plan keeps every software that ever takes the 专注 running through each whole recorded stretch, and every
+// background software running all along: a lane would be one unbroken ribbon from morning to night and 未运行 would
+// never show. Real days are not like that, so on a collected day (and after the start on the collection day):
+//   - the two software with the most 专注 stay running all along (an editor and a browser usually do);
+//   - every other software with a 窗口 runs from a little before each of its windows to a while after it (a fixed
+//     lead and tail per software, 1 to 4 and 4 to 40 minutes), and is 未运行 in between when the pause is long;
+//   - of the software that never has a 窗口, about a third stay on all along; the others start late, stop early or
+//     skip one of the recorded stretches;
+//   - except today around its busiest moment: whatever runs then keeps running from 5 to 20 minutes before it to 5
+//     to 20 minutes after it (per software, so the edges do not line up), and today still has over 30 software
+//     running at once (the 2026-11-22 spec's full collected day, for the dock and the lanes). The mock's demo.ts has
+//     no such rule, and the other days follow it.
+// Nothing is invented: runs are only ever shortened; 窗口 and 专注 are untouched.
+
+const MINUTE_MS = 60_000;
+/** Two windows closer than this are one visit: the software keeps running in between. */
+const VISIT_JOIN_MS = 25 * MINUTE_MS;
+/** Around today's busiest moment nothing stops for at least this long, and at most RUSH_MOST, either side. */
+const RUSH_LEAST = 5 * MINUTE_MS;
+const RUSH_MOST = 20 * MINUTE_MS;
+
+/** FNV-1a of a label as a number in [0, 1): the same software gets the same day every time. */
+function roll(label: string): number {
+  let hash = 2166136261;
+  for (let index = 0; index < label.length; index += 1) {
+    hash ^= label.charCodeAt(index);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) / 4294967296;
+}
+
+interface OpenSpan {
+  start: number;
+  end: number;
+  /** Still running at the last tick of a day in progress. */
+  open: boolean;
+}
+
+/** Sorted union, joining spans closer than `within`. */
+function joinSpans(spans: OpenSpan[], within: number): OpenSpan[] {
+  const out: OpenSpan[] = [];
+  for (const span of [...spans].sort((left, right) => left.start - right.start)) {
+    const last = out[out.length - 1];
+    if (last && span.start <= last.end + within) {
+      // Only a span ending at the last tick is open, and nothing ends later.
+      last.open ||= span.open;
+      last.end = Math.max(last.end, span.end);
+    } else {
+      out.push({ ...span });
+    }
+  }
+  return out;
+}
+
+/** The first instant the most software run at once, or null when nothing runs. */
+function busiest(runs: OpenSpan[][]): number | null {
+  const edges = runs.flat().flatMap((span) => [
+    { at: span.start, step: 1 },
+    { at: span.end, step: -1 },
+  ]);
+  // Ends before starts at the same instant: intervals are [start, end).
+  edges.sort((left, right) => left.at - right.at || left.step - right.step);
+  let count = 0;
+  let most = 0;
+  let at: number | null = null;
+  for (const edge of edges) {
+    count += edge.step;
+    if (count > most) {
+      most = count;
+      at = edge.at;
+    }
+  }
+  return at;
+}
+
+/**
+ * The raw day with software that starts and stops (see above). `from` is where per-segment records begin: what
+ * ran before it stays as it was. `keepRush` keeps the busiest moment busy (today only). The same day comes back
+ * when nothing runs.
+ */
+export function comeAndGo(raw: RawDay, from: number, keepRush = false): RawDay {
+  if (raw.sessions.length === 0) return raw;
+  const keys = [...new Set([...raw.sessions, ...raw.windows].map((span) => span.key))].sort(byKey);
+  const windowsOf = new Map(keys.map((key) => [key, raw.windows.filter((span) => span.key === key)]));
+  // 运行 as the model reads it: sessions and windows, joined within 1 s.
+  const runOf = new Map(
+    keys.map((key) => [
+      key,
+      joinSpans(
+        [...raw.sessions.filter((span) => span.key === key), ...(windowsOf.get(key) ?? []).map((span) => ({ ...span, open: false }))],
+        WINDOW_JOIN_TOLERANCE_MS,
+      ),
+    ]),
+  );
+  const focusSeconds = new Map<string, number>();
+  const focusSpans = new Map<string, { start: number; end: number }[]>();
+  for (const segment of raw.segments) {
+    if (segment.focus === null) continue;
+    focusSeconds.set(segment.focus, (focusSeconds.get(segment.focus) ?? 0) + segment.seconds);
+    const list = focusSpans.get(segment.focus) ?? [];
+    list.push({ start: segment.start, end: segment.end });
+    focusSpans.set(segment.focus, list);
+  }
+  const length = (spans: { start: number; end: number }[]) => spans.reduce((sum, span) => sum + span.end - span.start, 0);
+  // The model's order: by the day's 专注, then 运行, then key.
+  const order = [...keys].sort(
+    (left, right) =>
+      (focusSeconds.get(right) ?? 0) - (focusSeconds.get(left) ?? 0) ||
+      length(runOf.get(right) ?? []) - length(runOf.get(left) ?? []) ||
+      byKey(left, right),
+  );
+  const always = new Set(order.filter((key) => (windowsOf.get(key)?.length ?? 0) > 0).slice(0, 2));
+  const rushAt = keepRush ? busiest([...runOf.values()]) : null;
+  const rushOf = (key: string) => {
+    if (rushAt === null) return null;
+    const before = RUSH_LEAST + Math.round((RUSH_MOST - RUSH_LEAST) * roll(`${key}:rush-in`));
+    const after = RUSH_LEAST + Math.round((RUSH_MOST - RUSH_LEAST) * roll(`${key}:rush-out`));
+    return { start: Math.max(rushAt - before, from), end: rushAt + after };
+  };
+
+  const sessions: RawSpan[] = [];
+  for (const key of keys) {
+    if (always.has(key)) {
+      sessions.push(...raw.sessions.filter((span) => span.key === key));
+      continue;
+    }
+    const windows = windowsOf.get(key) ?? [];
+    const run: OpenSpan[] = [];
+    const piece = (span: OpenSpan, start: number, end: number) => {
+      if (end > start) run.push({ start, end, open: span.open && end === span.end });
+    };
+    const spans = runOf.get(key) ?? [];
+    const rush = rushOf(key);
+    if (rush) for (const span of spans) piece(span, Math.max(span.start, rush.start), Math.min(span.end, rush.end));
+    if (windows.length > 0) {
+      const lead = (1 + 3 * roll(`${key}:lead`)) * MINUTE_MS;
+      const tail = (4 + 36 * roll(`${key}:tail`)) * MINUTE_MS;
+      const visits = joinSpans(
+        [...windows, ...(focusSpans.get(key) ?? [])].map((span) => ({ start: span.start - lead, end: span.end + tail, open: false })),
+        VISIT_JOIN_MS,
+      );
+      for (const span of spans) {
+        // What ran before per-segment records stays as it was.
+        if (span.start < from) piece(span, span.start, Math.min(span.end, from));
+        for (const visit of visits) piece(span, Math.max(visit.start, span.start, from), Math.min(visit.end, span.end));
+      }
+    } else if (roll(`${key}:on`) < 0.34) {
+      run.push(...spans);
+    } else {
+      spans.forEach((span, index) => {
+        const spanLength = span.end - span.start;
+        if (spanLength < 40 * MINUTE_MS || span.start < from) {
+          run.push(span);
+          return;
+        }
+        // One recorded stretch in three is skipped; the others start late and stop early.
+        if (spans.length > 1 && roll(`${key}:skip:${index}`) < 0.34) return;
+        const start = span.start + Math.round(roll(`${key}:late:${index}`) * 0.5 * spanLength);
+        const end = span.end - Math.round(roll(`${key}:early:${index}`) * 0.35 * spanLength);
+        piece(span, start, end);
+      });
+    }
+    sessions.push(...joinSpans(run, WINDOW_JOIN_TOLERANCE_MS).map((span) => ({ key, ...span })));
+  }
+  return { ...raw, sessions };
 }
 
 function localDayStart(day: number): number {
@@ -578,6 +748,8 @@ export function timelineSummary(
     const recorded = calendarDay(today, day)?.recorded ?? (offset === COLLECTION_START_OFFSET + 1 ? 6 * 3600 : null);
     if (recorded !== null) raw = past(beforeCollectionPlan(day, recorded));
   }
+  // Days before collection already come and go.
+  if (dayStatus !== "before_collection") raw = comeAndGo(raw, dayStatus === "collection_started" ? collectionStartedAt : dayStart, offset === 0);
 
   return summarize(
     {

@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { TimelineSegment, TimelineSummary } from "../api";
+import { comeAndGo, type RawDay } from "../../scripts/ui-preview/mock-timeline";
 import { invoke } from "../../scripts/ui-preview/tauri-core";
 
 // The preview's `get_timeline_summary` on a fixed virtual day, 2026-11-28 22:01 local. The preview
@@ -111,6 +112,34 @@ function overlaps(segments: TimelineSegment[]) {
   return found;
 }
 
+/** The recorded stretches: the segments joined where they touch. */
+function recorded(summary: TimelineSummary) {
+  const out: { start: number; end: number }[] = [];
+  for (const row of [...summary.segments].sort((left, right) => ms(left.start) - ms(right.start))) {
+    const last = out[out.length - 1];
+    if (last && ms(row.start) <= last.end + 1000) last.end = Math.max(last.end, ms(row.end));
+    else out.push({ start: ms(row.start), end: ms(row.end) });
+  }
+  return out;
+}
+
+/** The longest time inside a recorded stretch a software is not running (未运行), ms. */
+function longestPause(entry: TimelineSummary["running"][number], blocks: { start: number; end: number }[]) {
+  let longest = 0;
+  for (const block of blocks) {
+    let cursor = block.start;
+    const inside = entry.intervals
+      .map((row) => ({ start: Math.max(ms(row.start), block.start), end: Math.min(ms(row.end), block.end) }))
+      .filter((row) => row.end > row.start);
+    for (const row of inside) {
+      longest = Math.max(longest, row.start - cursor);
+      cursor = Math.max(cursor, row.end);
+    }
+    longest = Math.max(longest, block.end - cursor);
+  }
+  return longest;
+}
+
 function runningAt(summary: TimelineSummary, instant: number) {
   return summary.running.filter((entry) =>
     [...entry.intervals, ...entry.window_intervals].some((row) => ms(row.start) <= instant && instant < ms(row.end)),
@@ -188,6 +217,34 @@ describe("preview mock timeline", () => {
     const open = today.running.flatMap((entry) => entry.intervals.filter((row) => row.open));
     expect(open.length).toBeGreaterThan(0);
     open.forEach((row) => expect(ms(row.end)).toBe(lastEnd));
+  });
+
+  it("lets software start and stop, so 未运行 shows on the lanes", async () => {
+    const today = await read("2026-11-28", true);
+    const blocks = recorded(today);
+    const focus = new Map<string, number>();
+    for (const row of today.segments) {
+      if (row.focus_identity_key) focus.set(row.focus_identity_key, (focus.get(row.focus_identity_key) ?? 0) + row.seconds);
+    }
+    const top = [...focus.entries()].sort((left, right) => right[1] - left[1]).slice(0, 2).map(([key]) => key);
+    const entries = new Map(today.running.map((entry) => [entry.identity_key, entry]));
+
+    // Everything runs only inside the recorded stretches.
+    for (const entry of today.running) {
+      for (const row of entry.intervals) {
+        expect(blocks.some((block) => block.start <= ms(row.start) && ms(row.end) <= block.end)).toBe(true);
+      }
+    }
+    // The two software with the most 专注 run through every recorded stretch.
+    for (const key of top) expect(longestPause(entries.get(key)!, blocks)).toBeLessThan(1000);
+    // Most other software with a 窗口 is closed for a while in between.
+    const windowed = today.running.filter((entry) => entry.window_intervals.length > 0 && !top.includes(entry.identity_key));
+    const paused = windowed.filter((entry) => longestPause(entry, blocks) >= 30 * 60_000);
+    expect(paused.length).toBeGreaterThanOrEqual(windowed.length / 2);
+    // So is some of the software that never has one, and some of it stays on all along.
+    const background = today.running.filter((entry) => entry.window_intervals.length === 0);
+    expect(background.some((entry) => longestPause(entry, blocks) >= 30 * 60_000)).toBe(true);
+    expect(background.some((entry) => longestPause(entry, blocks) < 1000)).toBe(true);
   });
 
   it("masks hidden software like the command", async () => {
@@ -303,6 +360,110 @@ describe("preview mock timeline", () => {
 
     expect(second).toEqual(first);
     expect(await read("2026-11-25")).toEqual(await read("2026-11-25"));
+  });
+});
+
+describe("software that starts and stops (comeAndGo)", () => {
+  const MINUTE = 60_000;
+  const T = Date.UTC(2026, 10, 27);
+  const at = (hours: number, minutes = 0) => T + (hours * 60 + minutes) * MINUTE;
+  const span = (key: string, start: number, end: number, open = false) => ({ key, start, end, open });
+  const segment = (focus: string | null, start: number, end: number) => ({
+    start,
+    end,
+    seconds: (end - start) / 1000,
+    focus,
+    active: true,
+    reason: "focus_changed" as const,
+  });
+
+  /** Two recorded stretches, 08:00–12:00 and 13:00–20:00; `from` cuts per-segment records at 09:00. */
+  function rawDay(): RawDay {
+    const keys = ["editor", "browser", "chat", "notes", "sync", "music", "vpn"];
+    return {
+      segments: [
+        segment("editor", at(9), at(11)),
+        segment("browser", at(11), at(12)),
+        segment("chat", at(13), at(13, 20)),
+        segment("editor", at(13, 20), at(16)),
+        segment("notes", at(16), at(16, 30)),
+        segment("browser", at(16, 30), at(20)),
+      ],
+      sessions: keys.flatMap((key) => [span(key, at(8), at(12)), span(key, at(13), at(20), key !== "vpn")]),
+      windows: [
+        span("editor", at(9), at(12)),
+        span("editor", at(13), at(20)),
+        span("browser", at(11), at(12)),
+        span("browser", at(16, 30), at(20)),
+        span("chat", at(13), at(13, 25)),
+        span("chat", at(19), at(19, 10)),
+        span("notes", at(16), at(16, 40)),
+      ],
+    };
+  }
+
+  it("only ever shortens runs, and leaves 窗口, 专注 and the time before per-segment records alone", () => {
+    const raw = rawDay();
+    const from = at(9);
+    const next = comeAndGo(raw, from);
+    expect(next.segments).toBe(raw.segments);
+    expect(next.windows).toBe(raw.windows);
+    for (const row of next.sessions) {
+      expect(raw.sessions.some((old) => old.key === row.key && old.start <= row.start && row.end <= old.end)).toBe(true);
+      // Open only where it still runs at the last tick.
+      expect(row.open).toBe(raw.sessions.some((old) => old.key === row.key && old.open && old.end === row.end));
+    }
+    for (const window of raw.windows) {
+      expect(next.sessions.some((row) => row.key === window.key && row.start <= window.start && window.end <= row.end)).toBe(true);
+    }
+    const keys = [...new Set(raw.sessions.map((row) => row.key))];
+    for (const key of keys) {
+      expect(next.sessions.some((row) => row.key === key && row.start === at(8) && row.end >= from)).toBe(true);
+    }
+    // The two software with the most 专注 keep their sessions.
+    for (const key of ["editor", "browser"]) {
+      expect(next.sessions.filter((row) => row.key === key)).toEqual(raw.sessions.filter((row) => row.key === key));
+    }
+    // chat is closed between its two windows: from 13:25 plus at most 40 minutes to 19:00 less at most 4.
+    const chat = next.sessions.filter((row) => row.key === "chat" && row.start >= at(13));
+    expect(chat).toHaveLength(2);
+    expect(chat[1].start - chat[0].end).toBeGreaterThan(4 * 60 * MINUTE);
+    expect(comeAndGo(rawDay(), from)).toEqual(next);
+  });
+
+  it("keeps the busiest moment busy only when asked, with edges that do not line up", () => {
+    // Ten software start a minute apart from 08:00 and each opens one window at 15:00; editor and browser hold the 专注.
+    const apps = Array.from({ length: 10 }, (_, index) => `app${index}`);
+    const raw: RawDay = {
+      segments: [segment("editor", at(8), at(14)), segment("browser", at(14), at(20))],
+      sessions: [
+        span("editor", at(8), at(20)),
+        span("browser", at(8), at(20)),
+        ...apps.map((key, index) => span(key, at(8, index), at(20))),
+      ],
+      windows: [
+        span("editor", at(8), at(14)),
+        span("browser", at(14), at(20)),
+        ...apps.map((key) => span(key, at(15), at(15, 10))),
+      ],
+    };
+    const rushAt = at(8, 9);
+    const runningAt = (day: RawDay, t: number) => new Set(day.sessions.filter((row) => row.start <= t && t < row.end).map((row) => row.key)).size;
+
+    expect(runningAt(comeAndGo(raw, at(8)), rushAt)).toBe(2);
+    const kept = comeAndGo(raw, at(8), true);
+    expect(runningAt(kept, rushAt)).toBe(12);
+    const rushEnds = apps.map((key) => kept.sessions.find((row) => row.key === key && row.start <= rushAt)!.end);
+    for (const end of rushEnds) {
+      expect(end - rushAt).toBeGreaterThanOrEqual(5 * MINUTE);
+      expect(end - rushAt).toBeLessThanOrEqual(20 * MINUTE);
+    }
+    expect(new Set(rushEnds).size).toBeGreaterThan(5);
+  });
+
+  it("returns the same day when nothing runs", () => {
+    const raw: RawDay = { segments: [], sessions: [], windows: [] };
+    expect(comeAndGo(raw, 0)).toBe(raw);
   });
 });
 
