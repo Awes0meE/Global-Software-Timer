@@ -1,0 +1,9 @@
+node_modules/
+out/
+public/textures/
+public/fonts/
+public/brand/
+public/audio/**/*.mp3
+public/audio/**/*.wav
+styleframes/shots/
+analysis/*.wav

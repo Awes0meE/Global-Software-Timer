@@ -1,0 +1,24 @@
+{
+  "name": "gst-promo-video",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "GST B站宣传片的 Remotion 工程（video-shotcraft 流程）",
+  "scripts": {
+    "capture": "node scripts/capture.mjs",
+    "dev": "remotion studio src/index.ts",
+    "render": "remotion render src/index.ts GstPromo out/gst-promo.mp4",
+    "still": "remotion still src/index.ts GstPromo"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.484",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "remotion": "4.0.484"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.17",
+    "puppeteer": "^24.0.0",
+    "typescript": "6.0.3"
+  }
+}

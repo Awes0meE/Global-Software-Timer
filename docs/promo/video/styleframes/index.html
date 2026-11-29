@@ -1,0 +1,252 @@
+<!doctype html>
+<!-- 宣传片关键帧（styleframe）：只用来定静态视觉语言，不是成片代码。
+     用法：node styleframes/shoot.mjs（先跑过 scripts/capture.mjs）。?f=<编号> 选一帧。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>GST 宣传片关键帧</title>
+<style>
+  @font-face { font-family: "GST Pixel"; src: url("../../../../src/assets/fonts/ark-pixel-12px-zh_hans.woff2") format("woff2"); }
+  @font-face { font-family: "GST Inter"; src: url("../../../../src/assets/fonts/poster/InterVariable-latin.woff2") format("woff2"); font-weight: 100 900; }
+  @font-face { font-family: "GST Noto Sans SC"; src: url("../../../../src/assets/fonts/poster/NotoSansSC-VF-gb2312.woff2") format("woff2"); font-weight: 100 900; }
+  @font-face { font-family: "GST Num"; src: url("../../../../src/assets/fonts/oxanium/Oxanium-Variable.woff2") format("woff2"); font-weight: 200 800; }
+
+  :root {
+    /* 全部取自 GST 的 DESIGN.md / styles.css 深色主题 */
+    --base: #17171a;
+    --glass: rgba(40, 40, 46, 0.42);
+    --glass-solid: #1e1e22;
+    --edge: rgba(255, 255, 255, 0.11);
+    --edge-strong: rgba(255, 255, 255, 0.18);
+    --ink: #f1f3f7;
+    --ink-2: #d5d9e0;
+    --muted: #98a0ad;
+    --eink-paper: linear-gradient(105deg, #1f2d40, #281f40 52%, #401f40);
+    --eink-ink: #f7f7f9;
+    --eink-dim: #c4c1ca;
+    --signal: #ff7a2a;
+    --accent: #5aa9ff;
+    --ui: "GST Inter", "GST Noto Sans SC", sans-serif;
+    --pixel: "GST Pixel", monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: #000; }
+  .frame {
+    position: relative; width: 1920px; height: 1080px; overflow: hidden; display: none;
+    background:
+      radial-gradient(1093px 720px at 10% -4%, rgba(80, 150, 255, 0.3), transparent 62%),
+      radial-gradient(1013px 768px at 96% 14%, rgba(236, 92, 170, 0.24), transparent 60%),
+      radial-gradient(1147px 720px at 52% 108%, rgba(150, 110, 255, 0.28), transparent 62%),
+      var(--base);
+    font-family: var(--ui); color: var(--ink);
+  }
+  .frame.on { display: block; }
+
+  /* 墨水屏：内凹哑光纸面 + 颗粒，不发光 */
+  .eink {
+    position: relative; background: var(--eink-paper); border-radius: 16px; color: var(--eink-ink);
+    font-family: var(--pixel);
+    box-shadow: inset 0 2px 6px rgba(0,0,0,.28), inset 0 0 0 2px rgba(0,0,0,.10), 0 2px 0 rgba(255,255,255,.07);
+    overflow: hidden;
+  }
+  .eink::before {
+    content: ""; position: absolute; inset: 0; opacity: .45; mix-blend-mode: soft-light; pointer-events: none;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  0 0 0 .55 0'/></filter><rect width='240' height='240' filter='url(%23n)'/></svg>");
+  }
+  .eink::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none;
+    background: linear-gradient(180deg, rgba(255,255,255,.05), transparent 38%, rgba(0,0,0,.10));
+  }
+  .eink > * { position: relative; z-index: 1; }
+
+  /* 云母玻璃面板 */
+  .glass {
+    background: var(--glass); border: 1.5px solid var(--edge); border-radius: 32px;
+    box-shadow: inset 0 1.5px 0 rgba(255,255,255,.10), 0 40px 90px rgba(0,0,0,.45);
+    backdrop-filter: blur(40px) saturate(1.4);
+  }
+
+  /* 字幕：一屏一句，墨水屏条 */
+  .caption {
+    position: absolute; left: 50%; bottom: 44px; transform: translateX(-50%);
+    padding: 20px 40px 22px; font-size: 60px; line-height: 1; white-space: nowrap; letter-spacing: 1px;
+    box-shadow: inset 0 2px 6px rgba(0,0,0,.28), inset 0 0 0 2px rgba(0,0,0,.10), 0 2px 0 rgba(255,255,255,.07), 0 24px 60px rgba(0,0,0,.55);
+  }
+
+  /* 应用窗口：真实截图（1440×900 CSS px） */
+  .win {
+    position: absolute; overflow: hidden; border-radius: 22px;
+    box-shadow: 0 0 0 1.5px var(--edge-strong), 0 50px 120px rgba(0,0,0,.6);
+    background: var(--base);
+  }
+  .win img { position: absolute; left: 0; top: 0; width: 1440px; height: 900px; transform-origin: 0 0; }
+  .bleed { position: absolute; inset: 0; overflow: hidden; }
+  .bleed img { position: absolute; left: 0; top: 0; width: 1440px; height: 900px; transform-origin: 0 0; }
+  .vignette { position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 46%, transparent 55%, rgba(0,0,0,.5)); pointer-events: none; }
+
+  .center { position: absolute; inset: 0; display: grid; place-items: center; }
+</style>
+</head>
+<body>
+
+<!-- 1 开场提问 -->
+<section class="frame" data-f="1">
+  <div class="center">
+    <div class="glass" style="padding: 20px;">
+      <div class="eink" style="width: 1500px; height: 420px; display: grid; place-items: center;">
+        <div style="font-size: 108px; letter-spacing: 2px;">你今天开了几个小时电脑？</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 2 品牌字标 -->
+<section class="frame" data-f="2">
+  <div class="center">
+    <div style="display: grid; justify-items: center; gap: 44px;">
+      <div style="display: flex; align-items: center; gap: 44px;">
+        <img src="../../../../src/assets/gst-clock.svg" width="200" height="200" alt="" />
+        <div style="font-size: 132px; font-weight: 600; letter-spacing: 2px;">全局软件计时器</div>
+      </div>
+      <div class="eink" style="padding: 22px 44px 24px; font-size: 60px; line-height: 1;">Windows 也有「屏幕使用时间」了</div>
+    </div>
+  </div>
+</section>
+
+<!-- 3 概览特写：今日记录 -->
+<section class="frame" data-f="3">
+  <div class="bleed"><img data-cam="430,178,2.5" src="../public/textures/overview-dark.png" alt="" /></div>
+  <div class="vignette"></div>
+  <div class="eink caption">「今日记录」是电脑开着的时间</div>
+</section>
+
+<!-- 4 概览特写：今日活跃 -->
+<section class="frame" data-f="4">
+  <div class="bleed"><img data-cam="760,178,2.5" src="../public/textures/overview-dark.png" alt="" /></div>
+  <div class="vignette"></div>
+  <div class="eink caption">「今日活跃」只算 5 分钟内有操作的部分</div>
+</section>
+
+<!-- 5 概览全景：全自动 -->
+<section class="frame" data-f="5">
+  <div class="win" style="left: 240px; top: 22px; width: 1440px; height: 900px;"><img src="../public/textures/overview-dark.png" alt="" /></div>
+  <div class="eink caption" style="bottom: 28px;">后台自动记录，不用点开始，也不用点暂停</div>
+</section>
+
+<!-- 6 软件页：特别关注 -->
+<section class="frame" data-f="6">
+  <div class="bleed"><img data-cam="760,250,1.42" src="../public/textures/software-dark.png" alt="" /></div>
+  <div class="vignette"></div>
+  <div class="eink caption">窗口、后台、专注，分开统计</div>
+</section>
+
+<!-- 7 软件页：拼音首字母搜索 -->
+<section class="frame" data-f="7">
+  <div class="bleed"><img data-cam="1054,640,2.3" src="../public/textures/software-dark-search-wx.png" alt="" /></div>
+  <div class="vignette"></div>
+  <div class="eink caption">输入 wx，就能找到微信</div>
+</section>
+
+<!-- 8 统计页 -->
+<section class="frame" data-f="8">
+  <div class="bleed"><img data-cam="760,330,1.42" src="../public/textures/statistics-dark-7d.png" alt="" /></div>
+  <div class="vignette"></div>
+  <div class="eink caption">每个数字，都和上一个等长区间对比</div>
+</section>
+
+<!-- 9 统计页：开着没用 -->
+<section class="frame" data-f="9">
+  <div class="bleed"><img data-cam="1103,640,2.2" src="../public/textures/statistics-dark-7d.png" alt="" /></div>
+  <div class="vignette"></div>
+  <div class="eink caption">哪些软件开着没用，单独列出来</div>
+</section>
+
+<!-- 10 成就页：热力图 -->
+<section class="frame" data-f="10">
+  <div class="bleed"><img data-cam="760,262,1.44" src="../public/textures/achievements-dark-90d.png" alt="" /></div>
+  <div class="vignette"></div>
+  <div class="eink caption">只记录用过的日子，不设目标，不发提醒</div>
+</section>
+
+<!-- 11 分享海报 -->
+<section class="frame" data-f="11">
+  <div style="position: absolute; left: 0; right: 0; top: 70px; height: 800px;">
+    <img class="poster" style="left: 366px; transform: rotate(-9deg) translateY(30px);" src="../public/textures/poster-achievement-light.png" alt="" />
+    <img class="poster" style="left: 620px; transform: rotate(-3deg) translateY(4px);" src="../public/textures/poster-daily-light.png" alt="" />
+    <img class="poster" style="left: 874px; transform: rotate(3deg) translateY(4px);" src="../public/textures/poster-achievement-dark.png" alt="" />
+    <img class="poster" style="left: 1128px; transform: rotate(9deg) translateY(30px);" src="../public/textures/poster-daily-dark.png" alt="" />
+  </div>
+  <style>
+    .poster { position: absolute; top: 96px; width: 426px; height: 568px; border-radius: 22px; transform-origin: 50% 150%;
+      box-shadow: 0 0 0 1.5px rgba(255,255,255,.14), 0 40px 80px rgba(0,0,0,.55); }
+  </style>
+  <div class="eink caption">某一天的屏幕时间，存成一张竖版海报</div>
+</section>
+
+<!-- 12 主题：斜向扫场 -->
+<section class="frame" data-f="12">
+  <div class="win" style="left: 240px; top: 22px; width: 1440px; height: 900px;">
+    <img src="../public/textures/overview-dark-violet.png" alt="" />
+    <div style="position: absolute; inset: 0; clip-path: polygon(0 0, 62% 0, 40% 100%, 0 100%);">
+      <img src="../public/textures/overview-light.png" alt="" />
+    </div>
+    <div style="position: absolute; inset: 0; clip-path: polygon(61.7% 0, 62.3% 0, 40.3% 100%, 39.7% 100%); background: rgba(255,255,255,.85);"></div>
+  </div>
+  <div class="eink caption" style="bottom: 28px;">浅色、深色，8 种主题色</div>
+</section>
+
+<!-- 13 隐私：句干不动，词槽轮换 -->
+<section class="frame" data-f="13">
+  <div class="center">
+    <div style="display: flex; align-items: center; gap: 36px; font-size: 112px; font-weight: 600;">
+      <span>数据只存本机</span>
+      <span class="eink" style="padding: 26px 48px 30px; font-size: 96px; line-height: 1; border-radius: 20px;">不读窗口标题</span>
+    </div>
+  </div>
+</section>
+
+<!-- 14 安装包 -->
+<section class="frame" data-f="14">
+  <div class="center">
+    <div class="glass" style="padding: 20px;">
+      <div class="eink" style="width: 1100px; height: 420px; padding: 56px 76px; display: grid; align-content: space-between;">
+        <div style="font-size: 48px; color: var(--eink-dim);">安装包</div>
+        <div style="display: flex; align-items: baseline; gap: 28px;">
+          <span style="font-size: 96px;">不到</span>
+          <span style="font-size: 240px; line-height: .86;">10</span>
+          <span style="font-size: 96px;">MB</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 15 结尾卡 -->
+<section class="frame" data-f="15">
+  <div class="center">
+    <div style="display: grid; justify-items: center; gap: 40px; margin-top: -10px;">
+      <div style="display: flex; align-items: center; gap: 36px;">
+        <img src="../../../../src/assets/gst-clock.svg" width="150" height="150" alt="" />
+        <div style="font-size: 104px; font-weight: 600; letter-spacing: 2px;">全局软件计时器</div>
+      </div>
+      <div class="eink" style="padding: 20px 40px 22px; font-size: 60px; line-height: 1;">免费开源 · 数据只存本机</div>
+      <div class="glass" style="border-radius: 999px; padding: 26px 56px 26px 46px; display: flex; align-items: center; gap: 28px; font-size: 60px; font-weight: 500; box-shadow: inset 0 1.5px 0 rgba(255,255,255,.12), 0 24px 60px rgba(0,0,0,.4);">
+        <svg width="54" height="54" viewBox="0 0 24 24" fill="none" stroke="#98a0ad" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span><span style="color: var(--muted);">GitHub 搜</span> Global-Software-Timer</span>
+      </div>
+      <div style="font-size: 60px; font-weight: 500; color: var(--ink-2); margin-top: 6px;">点个 Star 支持一下，谢谢大家</div>
+    </div>
+  </div>
+</section>
+
+<script>
+  // data-cam="cx,cy,zoom"：把截图里的 (cx,cy) 放到画面中心偏上，按 zoom 放大
+  for (const img of document.querySelectorAll("img[data-cam]")) {
+    const [cx, cy, zoom] = img.dataset.cam.split(",").map(Number);
+    img.style.transform = `translate(${960 - cx * zoom}px, ${470 - cy * zoom}px) scale(${zoom})`;
+  }
+  const f = new URLSearchParams(location.search).get("f") ?? "1";
+  document.querySelector(`.frame[data-f="${f}"]`)?.classList.add("on");
+</script>
+</body>
+</html>

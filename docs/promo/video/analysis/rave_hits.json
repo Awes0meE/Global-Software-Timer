@@ -1,0 +1,3530 @@
+[
+{
+"t": 15.2825,
+"frame": 917.0,
+"beat": 28.018,
+"kind": "kick",
+"strength": 0.67
+},
+{
+"t": 15.8105,
+"frame": 948.6,
+"beat": 28.986,
+"kind": "snare",
+"strength": 0.9
+},
+{
+"t": 15.8158,
+"frame": 949.0,
+"beat": 28.996,
+"kind": "kick",
+"strength": 0.79
+},
+{
+"t": 16.9012,
+"frame": 1014.1,
+"beat": 30.985,
+"kind": "snare",
+"strength": 0.95
+},
+{
+"t": 16.9118,
+"frame": 1014.7,
+"beat": 31.005,
+"kind": "kick",
+"strength": 1.45
+},
+{
+"t": 17.0852,
+"frame": 1025.1,
+"beat": 31.323,
+"kind": "kick",
+"strength": 0.46
+},
+{
+"t": 17.4398,
+"frame": 1046.4,
+"beat": 31.973,
+"kind": "snare",
+"strength": 1.31
+},
+{
+"t": 17.4518,
+"frame": 1047.1,
+"beat": 31.995,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 17.5625,
+"frame": 1053.8,
+"beat": 32.198,
+"kind": "kick",
+"strength": 0.75
+},
+{
+"t": 17.6812,
+"frame": 1060.9,
+"beat": 32.415,
+"kind": "kick",
+"strength": 0.52
+},
+{
+"t": 17.9878,
+"frame": 1079.3,
+"beat": 32.978,
+"kind": "snare",
+"strength": 0.98
+},
+{
+"t": 17.9972,
+"frame": 1079.8,
+"beat": 32.995,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 18.0932,
+"frame": 1085.6,
+"beat": 33.171,
+"kind": "kick",
+"strength": 0.8
+},
+{
+"t": 18.1825,
+"frame": 1091.0,
+"beat": 33.335,
+"kind": "kick",
+"strength": 0.56
+},
+{
+"t": 18.2625,
+"frame": 1095.8,
+"beat": 33.481,
+"kind": "snare",
+"strength": 1.03
+},
+{
+"t": 18.2732,
+"frame": 1096.4,
+"beat": 33.501,
+"kind": "kick",
+"strength": 0.93
+},
+{
+"t": 18.3785,
+"frame": 1102.7,
+"beat": 33.694,
+"kind": "kick",
+"strength": 0.47
+},
+{
+"t": 18.5332,
+"frame": 1112.0,
+"beat": 33.977,
+"kind": "snare",
+"strength": 1.09
+},
+{
+"t": 18.5412,
+"frame": 1112.5,
+"beat": 33.992,
+"kind": "kick",
+"strength": 1.01
+},
+{
+"t": 18.6465,
+"frame": 1118.8,
+"beat": 34.185,
+"kind": "kick",
+"strength": 0.89
+},
+{
+"t": 18.7758,
+"frame": 1126.6,
+"beat": 34.422,
+"kind": "kick",
+"strength": 0.5
+},
+{
+"t": 18.9425,
+"frame": 1136.5,
+"beat": 34.728,
+"kind": "snare",
+"strength": 1.19
+},
+{
+"t": 18.9572,
+"frame": 1137.4,
+"beat": 34.755,
+"kind": "kick",
+"strength": 1.16
+},
+{
+"t": 19.0785,
+"frame": 1144.7,
+"beat": 34.977,
+"kind": "snare",
+"strength": 0.87
+},
+{
+"t": 19.1572,
+"frame": 1149.4,
+"beat": 35.121,
+"kind": "kick",
+"strength": 0.79
+},
+{
+"t": 19.2718,
+"frame": 1156.3,
+"beat": 35.332,
+"kind": "kick",
+"strength": 0.58
+},
+{
+"t": 19.3518,
+"frame": 1161.1,
+"beat": 35.478,
+"kind": "snare",
+"strength": 1.15
+},
+{
+"t": 19.3665,
+"frame": 1162.0,
+"beat": 35.505,
+"kind": "kick",
+"strength": 0.72
+},
+{
+"t": 19.6212,
+"frame": 1177.3,
+"beat": 35.972,
+"kind": "snare",
+"strength": 1.32
+},
+{
+"t": 19.6345,
+"frame": 1178.1,
+"beat": 35.997,
+"kind": "kick",
+"strength": 1.01
+},
+{
+"t": 19.7292,
+"frame": 1183.8,
+"beat": 36.17,
+"kind": "kick",
+"strength": 0.74
+},
+{
+"t": 19.8905,
+"frame": 1193.4,
+"beat": 36.466,
+"kind": "kick",
+"strength": 0.62
+},
+{
+"t": 20.0278,
+"frame": 1201.7,
+"beat": 36.718,
+"kind": "snare",
+"strength": 1.12
+},
+{
+"t": 20.0398,
+"frame": 1202.4,
+"beat": 36.74,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 20.1692,
+"frame": 1210.1,
+"beat": 36.977,
+"kind": "snare",
+"strength": 0.94
+},
+{
+"t": 20.2265,
+"frame": 1213.6,
+"beat": 37.082,
+"kind": "kick",
+"strength": 0.98
+},
+{
+"t": 20.3638,
+"frame": 1221.8,
+"beat": 37.334,
+"kind": "kick",
+"strength": 0.72
+},
+{
+"t": 20.4425,
+"frame": 1226.5,
+"beat": 37.478,
+"kind": "snare",
+"strength": 1.27
+},
+{
+"t": 20.4598,
+"frame": 1227.6,
+"beat": 37.51,
+"kind": "kick",
+"strength": 1.07
+},
+{
+"t": 20.7118,
+"frame": 1242.7,
+"beat": 37.972,
+"kind": "snare",
+"strength": 1.5
+},
+{
+"t": 20.7238,
+"frame": 1243.4,
+"beat": 37.994,
+"kind": "kick",
+"strength": 1.19
+},
+{
+"t": 20.8278,
+"frame": 1249.7,
+"beat": 38.184,
+"kind": "kick",
+"strength": 0.83
+},
+{
+"t": 20.9945,
+"frame": 1259.7,
+"beat": 38.49,
+"kind": "snare",
+"strength": 1.29
+},
+{
+"t": 21.0052,
+"frame": 1260.3,
+"beat": 38.509,
+"kind": "kick",
+"strength": 1.01
+},
+{
+"t": 21.1172,
+"frame": 1267.0,
+"beat": 38.715,
+"kind": "snare",
+"strength": 1.03
+},
+{
+"t": 21.1438,
+"frame": 1268.6,
+"beat": 38.764,
+"kind": "kick",
+"strength": 0.47
+},
+{
+"t": 21.2598,
+"frame": 1275.6,
+"beat": 38.976,
+"kind": "snare",
+"strength": 0.66
+},
+{
+"t": 21.3732,
+"frame": 1282.4,
+"beat": 39.184,
+"kind": "kick",
+"strength": 0.94
+},
+{
+"t": 21.5345,
+"frame": 1292.1,
+"beat": 39.48,
+"kind": "snare",
+"strength": 1.11
+},
+{
+"t": 21.5532,
+"frame": 1293.2,
+"beat": 39.514,
+"kind": "kick",
+"strength": 0.8
+},
+{
+"t": 21.8025,
+"frame": 1308.1,
+"beat": 39.971,
+"kind": "snare",
+"strength": 1.48
+},
+{
+"t": 21.8158,
+"frame": 1309.0,
+"beat": 39.996,
+"kind": "kick",
+"strength": 0.67
+},
+{
+"t": 21.9292,
+"frame": 1315.8,
+"beat": 40.203,
+"kind": "kick",
+"strength": 0.61
+},
+{
+"t": 22.0732,
+"frame": 1324.4,
+"beat": 40.467,
+"kind": "kick",
+"strength": 0.97
+},
+{
+"t": 22.3518,
+"frame": 1341.1,
+"beat": 40.978,
+"kind": "snare",
+"strength": 1.04
+},
+{
+"t": 22.3612,
+"frame": 1341.7,
+"beat": 40.995,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 22.4572,
+"frame": 1347.4,
+"beat": 41.171,
+"kind": "kick",
+"strength": 0.76
+},
+{
+"t": 22.5465,
+"frame": 1352.8,
+"beat": 41.335,
+"kind": "kick",
+"strength": 0.51
+},
+{
+"t": 22.6238,
+"frame": 1357.4,
+"beat": 41.477,
+"kind": "snare",
+"strength": 1.16
+},
+{
+"t": 22.6425,
+"frame": 1358.5,
+"beat": 41.511,
+"kind": "kick",
+"strength": 1.12
+},
+{
+"t": 22.8945,
+"frame": 1373.7,
+"beat": 41.973,
+"kind": "snare",
+"strength": 1.22
+},
+{
+"t": 22.9105,
+"frame": 1374.6,
+"beat": 42.003,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 23.0105,
+"frame": 1380.6,
+"beat": 42.186,
+"kind": "kick",
+"strength": 0.62
+},
+{
+"t": 23.3052,
+"frame": 1398.3,
+"beat": 42.726,
+"kind": "snare",
+"strength": 1.34
+},
+{
+"t": 23.3172,
+"frame": 1399.0,
+"beat": 42.748,
+"kind": "kick",
+"strength": 1.39
+},
+{
+"t": 23.4425,
+"frame": 1406.5,
+"beat": 42.978,
+"kind": "snare",
+"strength": 0.89
+},
+{
+"t": 23.5212,
+"frame": 1411.3,
+"beat": 43.122,
+"kind": "kick",
+"strength": 0.88
+},
+{
+"t": 23.6265,
+"frame": 1417.6,
+"beat": 43.315,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 23.7145,
+"frame": 1422.9,
+"beat": 43.477,
+"kind": "snare",
+"strength": 1.14
+},
+{
+"t": 23.7305,
+"frame": 1423.8,
+"beat": 43.506,
+"kind": "kick",
+"strength": 1.04
+},
+{
+"t": 23.9838,
+"frame": 1439.0,
+"beat": 43.97,
+"kind": "snare",
+"strength": 1.5
+},
+{
+"t": 24.0452,
+"frame": 1442.7,
+"beat": 44.083,
+"kind": "kick",
+"strength": 0.98
+},
+{
+"t": 24.1825,
+"frame": 1451.0,
+"beat": 44.335,
+"kind": "kick",
+"strength": 0.73
+},
+{
+"t": 24.3945,
+"frame": 1463.7,
+"beat": 44.723,
+"kind": "snare",
+"strength": 1.5
+},
+{
+"t": 24.4078,
+"frame": 1464.5,
+"beat": 44.748,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 24.5318,
+"frame": 1471.9,
+"beat": 44.975,
+"kind": "snare",
+"strength": 0.97
+},
+{
+"t": 24.5478,
+"frame": 1472.9,
+"beat": 45.004,
+"kind": "kick",
+"strength": 0.45
+},
+{
+"t": 24.6558,
+"frame": 1479.3,
+"beat": 45.202,
+"kind": "kick",
+"strength": 0.92
+},
+{
+"t": 24.8065,
+"frame": 1488.4,
+"beat": 45.479,
+"kind": "snare",
+"strength": 1.3
+},
+{
+"t": 24.8198,
+"frame": 1489.2,
+"beat": 45.503,
+"kind": "kick",
+"strength": 1.14
+},
+{
+"t": 25.0745,
+"frame": 1504.5,
+"beat": 45.97,
+"kind": "snare",
+"strength": 1.5
+},
+{
+"t": 25.1358,
+"frame": 1508.2,
+"beat": 46.082,
+"kind": "kick",
+"strength": 0.94
+},
+{
+"t": 25.2732,
+"frame": 1516.4,
+"beat": 46.334,
+"kind": "kick",
+"strength": 0.71
+},
+{
+"t": 25.3492,
+"frame": 1520.9,
+"beat": 46.473,
+"kind": "snare",
+"strength": 1.49
+},
+{
+"t": 25.3678,
+"frame": 1522.1,
+"beat": 46.508,
+"kind": "kick",
+"strength": 1.22
+},
+{
+"t": 25.4918,
+"frame": 1529.5,
+"beat": 46.735,
+"kind": "snare",
+"strength": 1.5
+},
+{
+"t": 25.6238,
+"frame": 1537.4,
+"beat": 46.977,
+"kind": "snare",
+"strength": 0.7
+},
+{
+"t": 25.6825,
+"frame": 1541.0,
+"beat": 47.085,
+"kind": "kick",
+"strength": 0.9
+},
+{
+"t": 25.8185,
+"frame": 1549.1,
+"beat": 47.334,
+"kind": "kick",
+"strength": 0.71
+},
+{
+"t": 26.1652,
+"frame": 1569.9,
+"beat": 47.969,
+"kind": "snare",
+"strength": 1.41
+},
+{
+"t": 26.1812,
+"frame": 1570.9,
+"beat": 47.999,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 26.2838,
+"frame": 1577.0,
+"beat": 48.187,
+"kind": "kick",
+"strength": 0.81
+},
+{
+"t": 26.4465,
+"frame": 1586.8,
+"beat": 48.485,
+"kind": "kick",
+"strength": 0.64
+},
+{
+"t": 26.7158,
+"frame": 1603.0,
+"beat": 48.979,
+"kind": "snare",
+"strength": 1.06
+},
+{
+"t": 26.7252,
+"frame": 1603.5,
+"beat": 48.996,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 26.8278,
+"frame": 1609.7,
+"beat": 49.184,
+"kind": "kick",
+"strength": 0.76
+},
+{
+"t": 26.9905,
+"frame": 1619.4,
+"beat": 49.483,
+"kind": "snare",
+"strength": 1.09
+},
+{
+"t": 27.0078,
+"frame": 1620.5,
+"beat": 49.514,
+"kind": "kick",
+"strength": 1.1
+},
+{
+"t": 27.2598,
+"frame": 1635.6,
+"beat": 49.976,
+"kind": "snare",
+"strength": 1.15
+},
+{
+"t": 27.2692,
+"frame": 1636.2,
+"beat": 49.993,
+"kind": "kick",
+"strength": 1.0
+},
+{
+"t": 27.3652,
+"frame": 1641.9,
+"beat": 50.169,
+"kind": "kick",
+"strength": 0.52
+},
+{
+"t": 27.5172,
+"frame": 1651.0,
+"beat": 50.448,
+"kind": "kick",
+"strength": 0.52
+},
+{
+"t": 27.6705,
+"frame": 1660.2,
+"beat": 50.729,
+"kind": "snare",
+"strength": 1.16
+},
+{
+"t": 27.6812,
+"frame": 1660.9,
+"beat": 50.749,
+"kind": "kick",
+"strength": 1.37
+},
+{
+"t": 27.8052,
+"frame": 1668.3,
+"beat": 50.976,
+"kind": "snare",
+"strength": 0.86
+},
+{
+"t": 27.8132,
+"frame": 1668.8,
+"beat": 50.991,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 27.9185,
+"frame": 1675.1,
+"beat": 51.184,
+"kind": "kick",
+"strength": 0.71
+},
+{
+"t": 28.0812,
+"frame": 1684.9,
+"beat": 51.482,
+"kind": "snare",
+"strength": 1.18
+},
+{
+"t": 28.0918,
+"frame": 1685.5,
+"beat": 51.502,
+"kind": "kick",
+"strength": 1.03
+},
+{
+"t": 28.3478,
+"frame": 1700.9,
+"beat": 51.971,
+"kind": "snare",
+"strength": 1.46
+},
+{
+"t": 28.3612,
+"frame": 1701.7,
+"beat": 51.995,
+"kind": "kick",
+"strength": 0.94
+},
+{
+"t": 28.4558,
+"frame": 1707.4,
+"beat": 52.169,
+"kind": "kick",
+"strength": 0.78
+},
+{
+"t": 28.6172,
+"frame": 1717.0,
+"beat": 52.465,
+"kind": "kick",
+"strength": 0.65
+},
+{
+"t": 28.7532,
+"frame": 1725.2,
+"beat": 52.714,
+"kind": "snare",
+"strength": 1.44
+},
+{
+"t": 28.7652,
+"frame": 1725.9,
+"beat": 52.736,
+"kind": "kick",
+"strength": 1.33
+},
+{
+"t": 28.8958,
+"frame": 1733.8,
+"beat": 52.976,
+"kind": "snare",
+"strength": 0.9
+},
+{
+"t": 28.9078,
+"frame": 1734.5,
+"beat": 52.998,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 29.0025,
+"frame": 1740.2,
+"beat": 53.171,
+"kind": "kick",
+"strength": 0.99
+},
+{
+"t": 29.0918,
+"frame": 1745.5,
+"beat": 53.335,
+"kind": "kick",
+"strength": 0.53
+},
+{
+"t": 29.1692,
+"frame": 1750.1,
+"beat": 53.477,
+"kind": "snare",
+"strength": 1.23
+},
+{
+"t": 29.1865,
+"frame": 1751.2,
+"beat": 53.509,
+"kind": "kick",
+"strength": 1.41
+},
+{
+"t": 29.4398,
+"frame": 1766.4,
+"beat": 53.973,
+"kind": "snare",
+"strength": 1.37
+},
+{
+"t": 29.4545,
+"frame": 1767.3,
+"beat": 54.0,
+"kind": "kick",
+"strength": 0.98
+},
+{
+"t": 29.5478,
+"frame": 1772.9,
+"beat": 54.171,
+"kind": "kick",
+"strength": 0.76
+},
+{
+"t": 29.6478,
+"frame": 1778.9,
+"beat": 54.354,
+"kind": "kick",
+"strength": 0.56
+},
+{
+"t": 29.7225,
+"frame": 1783.3,
+"beat": 54.491,
+"kind": "snare",
+"strength": 1.04
+},
+{
+"t": 29.7452,
+"frame": 1784.7,
+"beat": 54.533,
+"kind": "kick",
+"strength": 0.73
+},
+{
+"t": 29.8465,
+"frame": 1790.8,
+"beat": 54.719,
+"kind": "snare",
+"strength": 0.85
+},
+{
+"t": 29.8798,
+"frame": 1792.8,
+"beat": 54.78,
+"kind": "kick",
+"strength": 0.59
+},
+{
+"t": 29.9878,
+"frame": 1799.3,
+"beat": 54.978,
+"kind": "snare",
+"strength": 0.72
+},
+{
+"t": 30.0865,
+"frame": 1805.2,
+"beat": 55.159,
+"kind": "kick",
+"strength": 0.94
+},
+{
+"t": 30.1812,
+"frame": 1810.9,
+"beat": 55.332,
+"kind": "kick",
+"strength": 0.67
+},
+{
+"t": 30.2612,
+"frame": 1815.7,
+"beat": 55.479,
+"kind": "snare",
+"strength": 1.07
+},
+{
+"t": 30.2745,
+"frame": 1816.5,
+"beat": 55.503,
+"kind": "kick",
+"strength": 0.95
+},
+{
+"t": 30.4438,
+"frame": 1826.6,
+"beat": 55.814,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 30.5332,
+"frame": 1832.0,
+"beat": 55.977,
+"kind": "snare",
+"strength": 0.93
+},
+{
+"t": 30.5425,
+"frame": 1832.5,
+"beat": 55.995,
+"kind": "kick",
+"strength": 0.99
+},
+{
+"t": 30.6478,
+"frame": 1838.9,
+"beat": 56.188,
+"kind": "kick",
+"strength": 0.77
+},
+{
+"t": 31.0785,
+"frame": 1864.7,
+"beat": 56.977,
+"kind": "snare",
+"strength": 0.97
+},
+{
+"t": 31.0878,
+"frame": 1865.3,
+"beat": 56.994,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 31.1838,
+"frame": 1871.0,
+"beat": 57.17,
+"kind": "kick",
+"strength": 0.82
+},
+{
+"t": 31.2732,
+"frame": 1876.4,
+"beat": 57.334,
+"kind": "kick",
+"strength": 0.59
+},
+{
+"t": 31.3532,
+"frame": 1881.2,
+"beat": 57.481,
+"kind": "snare",
+"strength": 0.91
+},
+{
+"t": 31.3692,
+"frame": 1882.1,
+"beat": 57.51,
+"kind": "kick",
+"strength": 1.09
+},
+{
+"t": 31.6238,
+"frame": 1897.4,
+"beat": 57.977,
+"kind": "snare",
+"strength": 0.95
+},
+{
+"t": 31.6345,
+"frame": 1898.1,
+"beat": 57.997,
+"kind": "kick",
+"strength": 0.88
+},
+{
+"t": 31.7318,
+"frame": 1903.9,
+"beat": 58.175,
+"kind": "kick",
+"strength": 0.63
+},
+{
+"t": 31.8798,
+"frame": 1912.8,
+"beat": 58.446,
+"kind": "kick",
+"strength": 0.57
+},
+{
+"t": 32.0372,
+"frame": 1922.2,
+"beat": 58.735,
+"kind": "snare",
+"strength": 0.82
+},
+{
+"t": 32.0452,
+"frame": 1922.7,
+"beat": 58.749,
+"kind": "kick",
+"strength": 1.12
+},
+{
+"t": 32.1705,
+"frame": 1930.2,
+"beat": 58.979,
+"kind": "snare",
+"strength": 0.67
+},
+{
+"t": 32.1825,
+"frame": 1930.9,
+"beat": 59.001,
+"kind": "kick",
+"strength": 0.54
+},
+{
+"t": 32.2825,
+"frame": 1936.9,
+"beat": 59.185,
+"kind": "kick",
+"strength": 0.61
+},
+{
+"t": 32.4478,
+"frame": 1946.9,
+"beat": 59.488,
+"kind": "snare",
+"strength": 0.77
+},
+{
+"t": 32.4598,
+"frame": 1947.6,
+"beat": 59.51,
+"kind": "kick",
+"strength": 1.09
+},
+{
+"t": 32.7158,
+"frame": 1962.9,
+"beat": 59.979,
+"kind": "snare",
+"strength": 0.85
+},
+{
+"t": 32.7252,
+"frame": 1963.5,
+"beat": 59.996,
+"kind": "kick",
+"strength": 1.01
+},
+{
+"t": 32.8198,
+"frame": 1969.2,
+"beat": 60.17,
+"kind": "kick",
+"strength": 0.71
+},
+{
+"t": 32.9812,
+"frame": 1978.9,
+"beat": 60.465,
+"kind": "kick",
+"strength": 0.64
+},
+{
+"t": 33.1958,
+"frame": 1991.8,
+"beat": 60.859,
+"kind": "kick",
+"strength": 0.46
+},
+{
+"t": 33.2652,
+"frame": 1995.9,
+"beat": 60.986,
+"kind": "snare",
+"strength": 0.45
+},
+{
+"t": 33.8105,
+"frame": 2028.6,
+"beat": 61.986,
+"kind": "snare",
+"strength": 0.47
+},
+{
+"t": 33.9918,
+"frame": 2039.5,
+"beat": 62.318,
+"kind": "snare",
+"strength": 0.65
+},
+{
+"t": 34.1705,
+"frame": 2050.2,
+"beat": 62.646,
+"kind": "snare",
+"strength": 0.6
+},
+{
+"t": 34.3545,
+"frame": 2061.3,
+"beat": 62.983,
+"kind": "snare",
+"strength": 0.67
+},
+{
+"t": 34.3678,
+"frame": 2062.1,
+"beat": 63.008,
+"kind": "kick",
+"strength": 1.1
+},
+{
+"t": 34.4905,
+"frame": 2069.4,
+"beat": 63.233,
+"kind": "kick",
+"strength": 0.53
+},
+{
+"t": 34.8972,
+"frame": 2093.8,
+"beat": 63.978,
+"kind": "snare",
+"strength": 0.92
+},
+{
+"t": 34.9078,
+"frame": 2094.5,
+"beat": 63.998,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 35.0185,
+"frame": 2101.1,
+"beat": 64.201,
+"kind": "kick",
+"strength": 0.79
+},
+{
+"t": 35.1785,
+"frame": 2110.7,
+"beat": 64.494,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 35.4425,
+"frame": 2126.5,
+"beat": 64.978,
+"kind": "snare",
+"strength": 0.94
+},
+{
+"t": 35.4518,
+"frame": 2127.1,
+"beat": 64.995,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 35.5478,
+"frame": 2132.9,
+"beat": 65.171,
+"kind": "kick",
+"strength": 0.84
+},
+{
+"t": 35.6372,
+"frame": 2138.2,
+"beat": 65.335,
+"kind": "kick",
+"strength": 0.56
+},
+{
+"t": 35.7158,
+"frame": 2142.9,
+"beat": 65.479,
+"kind": "snare",
+"strength": 1.07
+},
+{
+"t": 35.7305,
+"frame": 2143.8,
+"beat": 65.506,
+"kind": "kick",
+"strength": 1.31
+},
+{
+"t": 35.9878,
+"frame": 2159.3,
+"beat": 65.978,
+"kind": "snare",
+"strength": 1.13
+},
+{
+"t": 35.9985,
+"frame": 2159.9,
+"beat": 65.997,
+"kind": "kick",
+"strength": 1.17
+},
+{
+"t": 36.1012,
+"frame": 2166.1,
+"beat": 66.185,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 36.2118,
+"frame": 2172.7,
+"beat": 66.388,
+"kind": "kick",
+"strength": 0.46
+},
+{
+"t": 36.3972,
+"frame": 2183.8,
+"beat": 66.728,
+"kind": "snare",
+"strength": 1.11
+},
+{
+"t": 36.4078,
+"frame": 2184.5,
+"beat": 66.748,
+"kind": "kick",
+"strength": 1.31
+},
+{
+"t": 36.5332,
+"frame": 2192.0,
+"beat": 66.977,
+"kind": "snare",
+"strength": 0.79
+},
+{
+"t": 36.5452,
+"frame": 2192.7,
+"beat": 66.999,
+"kind": "kick",
+"strength": 0.52
+},
+{
+"t": 36.6558,
+"frame": 2199.3,
+"beat": 67.202,
+"kind": "kick",
+"strength": 0.75
+},
+{
+"t": 36.8065,
+"frame": 2208.4,
+"beat": 67.479,
+"kind": "snare",
+"strength": 1.17
+},
+{
+"t": 36.8198,
+"frame": 2209.2,
+"beat": 67.503,
+"kind": "kick",
+"strength": 1.14
+},
+{
+"t": 37.0758,
+"frame": 2224.5,
+"beat": 67.972,
+"kind": "snare",
+"strength": 1.35
+},
+{
+"t": 37.0878,
+"frame": 2225.3,
+"beat": 67.994,
+"kind": "kick",
+"strength": 1.4
+},
+{
+"t": 37.1918,
+"frame": 2231.5,
+"beat": 68.185,
+"kind": "kick",
+"strength": 0.8
+},
+{
+"t": 37.3452,
+"frame": 2240.7,
+"beat": 68.466,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 37.3572,
+"frame": 2241.4,
+"beat": 68.488,
+"kind": "snare",
+"strength": 0.55
+},
+{
+"t": 37.4812,
+"frame": 2248.9,
+"beat": 68.715,
+"kind": "snare",
+"strength": 1.08
+},
+{
+"t": 37.4958,
+"frame": 2249.8,
+"beat": 68.742,
+"kind": "kick",
+"strength": 1.34
+},
+{
+"t": 37.6238,
+"frame": 2257.4,
+"beat": 68.977,
+"kind": "snare",
+"strength": 0.85
+},
+{
+"t": 37.6972,
+"frame": 2261.8,
+"beat": 69.111,
+"kind": "kick",
+"strength": 0.85
+},
+{
+"t": 37.8292,
+"frame": 2269.8,
+"beat": 69.353,
+"kind": "kick",
+"strength": 0.62
+},
+{
+"t": 37.8972,
+"frame": 2273.8,
+"beat": 69.478,
+"kind": "snare",
+"strength": 1.18
+},
+{
+"t": 37.9185,
+"frame": 2275.1,
+"beat": 69.517,
+"kind": "kick",
+"strength": 1.0
+},
+{
+"t": 38.1665,
+"frame": 2290.0,
+"beat": 69.972,
+"kind": "snare",
+"strength": 1.5
+},
+{
+"t": 38.2265,
+"frame": 2293.6,
+"beat": 70.082,
+"kind": "kick",
+"strength": 1.02
+},
+{
+"t": 38.3545,
+"frame": 2301.3,
+"beat": 70.317,
+"kind": "kick",
+"strength": 0.58
+},
+{
+"t": 38.4465,
+"frame": 2306.8,
+"beat": 70.485,
+"kind": "snare",
+"strength": 1.35
+},
+{
+"t": 38.4692,
+"frame": 2308.2,
+"beat": 70.527,
+"kind": "kick",
+"strength": 0.8
+},
+{
+"t": 38.5745,
+"frame": 2314.5,
+"beat": 70.72,
+"kind": "snare",
+"strength": 0.77
+},
+{
+"t": 38.6065,
+"frame": 2316.4,
+"beat": 70.779,
+"kind": "kick",
+"strength": 0.58
+},
+{
+"t": 38.7158,
+"frame": 2322.9,
+"beat": 70.979,
+"kind": "snare",
+"strength": 0.64
+},
+{
+"t": 38.7558,
+"frame": 2325.3,
+"beat": 71.052,
+"kind": "kick",
+"strength": 0.75
+},
+{
+"t": 38.8465,
+"frame": 2330.8,
+"beat": 71.219,
+"kind": "kick",
+"strength": 0.9
+},
+{
+"t": 38.9878,
+"frame": 2339.3,
+"beat": 71.478,
+"kind": "snare",
+"strength": 1.21
+},
+{
+"t": 39.0052,
+"frame": 2340.3,
+"beat": 71.509,
+"kind": "kick",
+"strength": 1.37
+},
+{
+"t": 39.2572,
+"frame": 2355.4,
+"beat": 71.971,
+"kind": "snare",
+"strength": 1.37
+},
+{
+"t": 39.2705,
+"frame": 2356.2,
+"beat": 71.996,
+"kind": "kick",
+"strength": 1.0
+},
+{
+"t": 39.3758,
+"frame": 2362.6,
+"beat": 72.189,
+"kind": "kick",
+"strength": 0.82
+},
+{
+"t": 39.4812,
+"frame": 2368.9,
+"beat": 72.382,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 39.5412,
+"frame": 2372.5,
+"beat": 72.492,
+"kind": "snare",
+"strength": 0.54
+},
+{
+"t": 39.8052,
+"frame": 2388.3,
+"beat": 72.976,
+"kind": "snare",
+"strength": 1.05
+},
+{
+"t": 39.8158,
+"frame": 2388.9,
+"beat": 72.996,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 39.9118,
+"frame": 2394.7,
+"beat": 73.172,
+"kind": "kick",
+"strength": 0.7
+},
+{
+"t": 40.0798,
+"frame": 2404.8,
+"beat": 73.48,
+"kind": "snare",
+"strength": 1.09
+},
+{
+"t": 40.0918,
+"frame": 2405.5,
+"beat": 73.502,
+"kind": "kick",
+"strength": 1.4
+},
+{
+"t": 40.3478,
+"frame": 2420.9,
+"beat": 73.971,
+"kind": "snare",
+"strength": 1.26
+},
+{
+"t": 40.3612,
+"frame": 2421.7,
+"beat": 73.995,
+"kind": "kick",
+"strength": 0.89
+},
+{
+"t": 40.4665,
+"frame": 2428.0,
+"beat": 74.189,
+"kind": "kick",
+"strength": 0.92
+},
+{
+"t": 40.5692,
+"frame": 2434.1,
+"beat": 74.377,
+"kind": "kick",
+"strength": 0.7
+},
+{
+"t": 40.6305,
+"frame": 2437.8,
+"beat": 74.489,
+"kind": "snare",
+"strength": 0.56
+},
+{
+"t": 40.7598,
+"frame": 2445.6,
+"beat": 74.726,
+"kind": "snare",
+"strength": 1.2
+},
+{
+"t": 40.7732,
+"frame": 2446.4,
+"beat": 74.751,
+"kind": "kick",
+"strength": 1.08
+},
+{
+"t": 40.8958,
+"frame": 2453.7,
+"beat": 74.976,
+"kind": "snare",
+"strength": 0.89
+},
+{
+"t": 40.9078,
+"frame": 2454.5,
+"beat": 74.998,
+"kind": "kick",
+"strength": 0.59
+},
+{
+"t": 41.0105,
+"frame": 2460.6,
+"beat": 75.186,
+"kind": "kick",
+"strength": 0.87
+},
+{
+"t": 41.1012,
+"frame": 2466.1,
+"beat": 75.352,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 41.1692,
+"frame": 2470.1,
+"beat": 75.477,
+"kind": "snare",
+"strength": 1.19
+},
+{
+"t": 41.1972,
+"frame": 2471.8,
+"beat": 75.528,
+"kind": "kick",
+"strength": 0.91
+},
+{
+"t": 41.4385,
+"frame": 2486.3,
+"beat": 75.971,
+"kind": "snare",
+"strength": 1.5
+},
+{
+"t": 41.4505,
+"frame": 2487.0,
+"beat": 75.993,
+"kind": "kick",
+"strength": 1.22
+},
+{
+"t": 41.5558,
+"frame": 2493.3,
+"beat": 76.186,
+"kind": "kick",
+"strength": 0.85
+},
+{
+"t": 41.6478,
+"frame": 2498.9,
+"beat": 76.354,
+"kind": "kick",
+"strength": 0.62
+},
+{
+"t": 41.7185,
+"frame": 2503.1,
+"beat": 76.484,
+"kind": "snare",
+"strength": 0.63
+},
+{
+"t": 41.8518,
+"frame": 2511.1,
+"beat": 76.728,
+"kind": "snare",
+"strength": 1.15
+},
+{
+"t": 41.8652,
+"frame": 2511.9,
+"beat": 76.753,
+"kind": "kick",
+"strength": 1.35
+},
+{
+"t": 41.9878,
+"frame": 2519.3,
+"beat": 76.978,
+"kind": "snare",
+"strength": 0.81
+},
+{
+"t": 42.0665,
+"frame": 2524.0,
+"beat": 77.122,
+"kind": "kick",
+"strength": 0.97
+},
+{
+"t": 42.1812,
+"frame": 2530.9,
+"beat": 77.332,
+"kind": "kick",
+"strength": 0.57
+},
+{
+"t": 42.2598,
+"frame": 2535.6,
+"beat": 77.476,
+"kind": "snare",
+"strength": 1.26
+},
+{
+"t": 42.2798,
+"frame": 2536.8,
+"beat": 77.513,
+"kind": "kick",
+"strength": 1.38
+},
+{
+"t": 42.5292,
+"frame": 2551.7,
+"beat": 77.97,
+"kind": "snare",
+"strength": 1.5
+},
+{
+"t": 42.5425,
+"frame": 2552.5,
+"beat": 77.995,
+"kind": "kick",
+"strength": 1.09
+},
+{
+"t": 42.6385,
+"frame": 2558.3,
+"beat": 78.171,
+"kind": "kick",
+"strength": 0.9
+},
+{
+"t": 42.7278,
+"frame": 2563.7,
+"beat": 78.334,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 42.8052,
+"frame": 2568.3,
+"beat": 78.476,
+"kind": "snare",
+"strength": 1.46
+},
+{
+"t": 42.8185,
+"frame": 2569.1,
+"beat": 78.501,
+"kind": "kick",
+"strength": 1.0
+},
+{
+"t": 42.9465,
+"frame": 2576.8,
+"beat": 78.735,
+"kind": "snare",
+"strength": 1.05
+},
+{
+"t": 43.0798,
+"frame": 2584.8,
+"beat": 78.98,
+"kind": "snare",
+"strength": 0.6
+},
+{
+"t": 43.1372,
+"frame": 2588.2,
+"beat": 79.085,
+"kind": "kick",
+"strength": 0.88
+},
+{
+"t": 43.2732,
+"frame": 2596.4,
+"beat": 79.334,
+"kind": "kick",
+"strength": 0.65
+},
+{
+"t": 43.3518,
+"frame": 2601.1,
+"beat": 79.478,
+"kind": "snare",
+"strength": 1.17
+},
+{
+"t": 43.3745,
+"frame": 2602.5,
+"beat": 79.52,
+"kind": "kick",
+"strength": 0.97
+},
+{
+"t": 43.5478,
+"frame": 2612.9,
+"beat": 79.838,
+"kind": "kick",
+"strength": 0.53
+},
+{
+"t": 43.6212,
+"frame": 2617.3,
+"beat": 79.972,
+"kind": "snare",
+"strength": 1.29
+},
+{
+"t": 43.7078,
+"frame": 2622.5,
+"beat": 80.131,
+"kind": "kick",
+"strength": 0.74
+},
+{
+"t": 43.8985,
+"frame": 2633.9,
+"beat": 80.481,
+"kind": "snare",
+"strength": 0.59
+},
+{
+"t": 43.9185,
+"frame": 2635.1,
+"beat": 80.517,
+"kind": "kick",
+"strength": 0.54
+},
+{
+"t": 44.1692,
+"frame": 2650.1,
+"beat": 80.977,
+"kind": "snare",
+"strength": 1.02
+},
+{
+"t": 44.1798,
+"frame": 2650.8,
+"beat": 80.996,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 44.2745,
+"frame": 2656.5,
+"beat": 81.17,
+"kind": "kick",
+"strength": 0.87
+},
+{
+"t": 44.3638,
+"frame": 2661.8,
+"beat": 81.334,
+"kind": "kick",
+"strength": 0.58
+},
+{
+"t": 44.4425,
+"frame": 2666.5,
+"beat": 81.478,
+"kind": "snare",
+"strength": 1.1
+},
+{
+"t": 44.4598,
+"frame": 2667.6,
+"beat": 81.51,
+"kind": "kick",
+"strength": 0.98
+},
+{
+"t": 44.7105,
+"frame": 2682.6,
+"beat": 81.969,
+"kind": "snare",
+"strength": 1.2
+},
+{
+"t": 44.7238,
+"frame": 2683.4,
+"beat": 81.994,
+"kind": "kick",
+"strength": 0.87
+},
+{
+"t": 44.8412,
+"frame": 2690.5,
+"beat": 82.209,
+"kind": "kick",
+"strength": 0.84
+},
+{
+"t": 44.9905,
+"frame": 2699.4,
+"beat": 82.483,
+"kind": "snare",
+"strength": 0.64
+},
+{
+"t": 45.0238,
+"frame": 2701.4,
+"beat": 82.544,
+"kind": "kick",
+"strength": 0.45
+},
+{
+"t": 45.1238,
+"frame": 2707.4,
+"beat": 82.727,
+"kind": "snare",
+"strength": 1.08
+},
+{
+"t": 45.1358,
+"frame": 2708.1,
+"beat": 82.749,
+"kind": "kick",
+"strength": 0.99
+},
+{
+"t": 45.2598,
+"frame": 2715.6,
+"beat": 82.976,
+"kind": "snare",
+"strength": 0.86
+},
+{
+"t": 45.2732,
+"frame": 2716.4,
+"beat": 83.001,
+"kind": "kick",
+"strength": 0.47
+},
+{
+"t": 45.3732,
+"frame": 2722.4,
+"beat": 83.184,
+"kind": "kick",
+"strength": 0.75
+},
+{
+"t": 45.5372,
+"frame": 2732.2,
+"beat": 83.485,
+"kind": "snare",
+"strength": 1.13
+},
+{
+"t": 45.5518,
+"frame": 2733.1,
+"beat": 83.512,
+"kind": "kick",
+"strength": 1.17
+},
+{
+"t": 45.8052,
+"frame": 2748.3,
+"beat": 83.976,
+"kind": "snare",
+"strength": 1.23
+},
+{
+"t": 45.8158,
+"frame": 2748.9,
+"beat": 83.996,
+"kind": "kick",
+"strength": 0.96
+},
+{
+"t": 45.9105,
+"frame": 2754.6,
+"beat": 84.169,
+"kind": "kick",
+"strength": 0.82
+},
+{
+"t": 46.0012,
+"frame": 2760.1,
+"beat": 84.335,
+"kind": "kick",
+"strength": 0.64
+},
+{
+"t": 46.0798,
+"frame": 2764.8,
+"beat": 84.48,
+"kind": "snare",
+"strength": 0.64
+},
+{
+"t": 46.2132,
+"frame": 2772.8,
+"beat": 84.724,
+"kind": "snare",
+"strength": 0.91
+},
+{
+"t": 46.2225,
+"frame": 2773.3,
+"beat": 84.741,
+"kind": "kick",
+"strength": 1.06
+},
+{
+"t": 46.3518,
+"frame": 2781.1,
+"beat": 84.978,
+"kind": "snare",
+"strength": 0.77
+},
+{
+"t": 46.4145,
+"frame": 2784.9,
+"beat": 85.093,
+"kind": "kick",
+"strength": 0.53
+},
+{
+"t": 46.5065,
+"frame": 2790.4,
+"beat": 85.262,
+"kind": "kick",
+"strength": 0.79
+},
+{
+"t": 46.6238,
+"frame": 2797.4,
+"beat": 85.477,
+"kind": "snare",
+"strength": 1.02
+},
+{
+"t": 46.6425,
+"frame": 2798.5,
+"beat": 85.511,
+"kind": "kick",
+"strength": 1.11
+},
+{
+"t": 46.8958,
+"frame": 2813.7,
+"beat": 85.976,
+"kind": "snare",
+"strength": 1.24
+},
+{
+"t": 46.9545,
+"frame": 2817.3,
+"beat": 86.083,
+"kind": "kick",
+"strength": 1.1
+},
+{
+"t": 47.0812,
+"frame": 2824.9,
+"beat": 86.315,
+"kind": "kick",
+"strength": 0.56
+},
+{
+"t": 47.1745,
+"frame": 2830.5,
+"beat": 86.487,
+"kind": "snare",
+"strength": 0.98
+},
+{
+"t": 47.1932,
+"frame": 2831.6,
+"beat": 86.521,
+"kind": "kick",
+"strength": 0.92
+},
+{
+"t": 47.2998,
+"frame": 2838.0,
+"beat": 86.716,
+"kind": "snare",
+"strength": 0.78
+},
+{
+"t": 47.4425,
+"frame": 2846.5,
+"beat": 86.978,
+"kind": "snare",
+"strength": 0.69
+},
+{
+"t": 47.5572,
+"frame": 2853.4,
+"beat": 87.188,
+"kind": "kick",
+"strength": 0.91
+},
+{
+"t": 47.7198,
+"frame": 2863.2,
+"beat": 87.486,
+"kind": "snare",
+"strength": 1.04
+},
+{
+"t": 47.7292,
+"frame": 2863.8,
+"beat": 87.503,
+"kind": "kick",
+"strength": 0.84
+},
+{
+"t": 47.9878,
+"frame": 2879.3,
+"beat": 87.978,
+"kind": "snare",
+"strength": 0.98
+},
+{
+"t": 47.9972,
+"frame": 2879.8,
+"beat": 87.995,
+"kind": "kick",
+"strength": 0.79
+},
+{
+"t": 48.0945,
+"frame": 2885.7,
+"beat": 88.173,
+"kind": "kick",
+"strength": 0.71
+},
+{
+"t": 48.2145,
+"frame": 2892.9,
+"beat": 88.393,
+"kind": "kick",
+"strength": 0.53
+},
+{
+"t": 48.2678,
+"frame": 2896.1,
+"beat": 88.491,
+"kind": "snare",
+"strength": 0.46
+},
+{
+"t": 48.5345,
+"frame": 2912.1,
+"beat": 88.98,
+"kind": "snare",
+"strength": 0.89
+},
+{
+"t": 48.5425,
+"frame": 2912.5,
+"beat": 88.995,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 48.6385,
+"frame": 2918.3,
+"beat": 89.171,
+"kind": "kick",
+"strength": 0.85
+},
+{
+"t": 48.7278,
+"frame": 2923.7,
+"beat": 89.334,
+"kind": "kick",
+"strength": 0.58
+},
+{
+"t": 48.8118,
+"frame": 2928.7,
+"beat": 89.488,
+"kind": "snare",
+"strength": 0.92
+},
+{
+"t": 48.8238,
+"frame": 2929.4,
+"beat": 89.51,
+"kind": "kick",
+"strength": 1.03
+},
+{
+"t": 48.9865,
+"frame": 2939.2,
+"beat": 89.809,
+"kind": "kick",
+"strength": 0.48
+},
+{
+"t": 49.0785,
+"frame": 2944.7,
+"beat": 89.977,
+"kind": "snare",
+"strength": 0.97
+},
+{
+"t": 49.0905,
+"frame": 2945.4,
+"beat": 89.999,
+"kind": "kick",
+"strength": 0.72
+},
+{
+"t": 49.2025,
+"frame": 2952.1,
+"beat": 90.205,
+"kind": "kick",
+"strength": 0.77
+},
+{
+"t": 49.3345,
+"frame": 2960.1,
+"beat": 90.447,
+"kind": "kick",
+"strength": 0.59
+},
+{
+"t": 49.4918,
+"frame": 2969.5,
+"beat": 90.735,
+"kind": "snare",
+"strength": 0.89
+},
+{
+"t": 49.5025,
+"frame": 2970.1,
+"beat": 90.755,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 49.6252,
+"frame": 2977.5,
+"beat": 90.979,
+"kind": "snare",
+"strength": 0.75
+},
+{
+"t": 49.6385,
+"frame": 2978.3,
+"beat": 91.004,
+"kind": "kick",
+"strength": 0.49
+},
+{
+"t": 49.7452,
+"frame": 2984.7,
+"beat": 91.199,
+"kind": "kick",
+"strength": 0.76
+},
+{
+"t": 49.8998,
+"frame": 2994.0,
+"beat": 91.483,
+"kind": "snare",
+"strength": 1.0
+},
+{
+"t": 49.9158,
+"frame": 2994.9,
+"beat": 91.512,
+"kind": "kick",
+"strength": 1.48
+},
+{
+"t": 50.0825,
+"frame": 3004.9,
+"beat": 91.818,
+"kind": "kick",
+"strength": 0.49
+},
+{
+"t": 50.1692,
+"frame": 3010.1,
+"beat": 91.977,
+"kind": "snare",
+"strength": 0.88
+},
+{
+"t": 50.2265,
+"frame": 3013.6,
+"beat": 92.082,
+"kind": "kick",
+"strength": 0.99
+},
+{
+"t": 50.3638,
+"frame": 3021.8,
+"beat": 92.334,
+"kind": "kick",
+"strength": 0.66
+},
+{
+"t": 50.5812,
+"frame": 3034.9,
+"beat": 92.732,
+"kind": "snare",
+"strength": 0.89
+},
+{
+"t": 50.5932,
+"frame": 3035.6,
+"beat": 92.754,
+"kind": "kick",
+"strength": 1.34
+},
+{
+"t": 50.7172,
+"frame": 3043.0,
+"beat": 92.981,
+"kind": "snare",
+"strength": 0.58
+},
+{
+"t": 50.8292,
+"frame": 3049.8,
+"beat": 93.187,
+"kind": "kick",
+"strength": 0.77
+},
+{
+"t": 50.9918,
+"frame": 3059.5,
+"beat": 93.485,
+"kind": "snare",
+"strength": 0.74
+},
+{
+"t": 51.0078,
+"frame": 3060.5,
+"beat": 93.514,
+"kind": "kick",
+"strength": 1.06
+},
+{
+"t": 51.2612,
+"frame": 3075.7,
+"beat": 93.979,
+"kind": "snare",
+"strength": 0.84
+},
+{
+"t": 51.3185,
+"frame": 3079.1,
+"beat": 94.084,
+"kind": "kick",
+"strength": 1.04
+},
+{
+"t": 51.4452,
+"frame": 3086.7,
+"beat": 94.316,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 51.5358,
+"frame": 3092.1,
+"beat": 94.482,
+"kind": "snare",
+"strength": 0.72
+},
+{
+"t": 51.5532,
+"frame": 3093.2,
+"beat": 94.514,
+"kind": "kick",
+"strength": 0.91
+},
+{
+"t": 51.6785,
+"frame": 3100.7,
+"beat": 94.744,
+"kind": "snare",
+"strength": 0.6
+},
+{
+"t": 51.6972,
+"frame": 3101.8,
+"beat": 94.778,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 51.8078,
+"frame": 3108.5,
+"beat": 94.981,
+"kind": "snare",
+"strength": 0.5
+},
+{
+"t": 51.8638,
+"frame": 3111.8,
+"beat": 95.084,
+"kind": "kick",
+"strength": 1.06
+},
+{
+"t": 52.0012,
+"frame": 3120.1,
+"beat": 95.335,
+"kind": "kick",
+"strength": 0.62
+},
+{
+"t": 52.0825,
+"frame": 3124.9,
+"beat": 95.485,
+"kind": "snare",
+"strength": 0.82
+},
+{
+"t": 52.0972,
+"frame": 3125.8,
+"beat": 95.511,
+"kind": "kick",
+"strength": 1.16
+},
+{
+"t": 52.3518,
+"frame": 3141.1,
+"beat": 95.978,
+"kind": "snare",
+"strength": 0.76
+},
+{
+"t": 52.4092,
+"frame": 3144.5,
+"beat": 96.083,
+"kind": "kick",
+"strength": 1.01
+},
+{
+"t": 52.6172,
+"frame": 3157.0,
+"beat": 96.465,
+"kind": "kick",
+"strength": 0.64
+},
+{
+"t": 52.8318,
+"frame": 3169.9,
+"beat": 96.858,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 54.5438,
+"frame": 3272.6,
+"beat": 99.997,
+"kind": "kick",
+"strength": 0.65
+},
+{
+"t": 55.2958,
+"frame": 3317.7,
+"beat": 101.376,
+"kind": "kick",
+"strength": 0.52
+},
+{
+"t": 55.9358,
+"frame": 3356.1,
+"beat": 102.549,
+"kind": "kick",
+"strength": 0.52
+},
+{
+"t": 56.0812,
+"frame": 3364.9,
+"beat": 102.815,
+"kind": "kick",
+"strength": 0.48
+},
+{
+"t": 56.2758,
+"frame": 3376.5,
+"beat": 103.172,
+"kind": "kick",
+"strength": 0.57
+},
+{
+"t": 56.4025,
+"frame": 3384.1,
+"beat": 103.405,
+"kind": "kick",
+"strength": 0.75
+},
+{
+"t": 56.5572,
+"frame": 3393.4,
+"beat": 103.688,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 56.7998,
+"frame": 3408.0,
+"beat": 104.133,
+"kind": "kick",
+"strength": 0.76
+},
+{
+"t": 56.9732,
+"frame": 3418.4,
+"beat": 104.451,
+"kind": "kick",
+"strength": 0.61
+},
+{
+"t": 57.1305,
+"frame": 3427.8,
+"beat": 104.739,
+"kind": "kick",
+"strength": 0.45
+},
+{
+"t": 57.4545,
+"frame": 3447.3,
+"beat": 105.333,
+"kind": "kick",
+"strength": 0.65
+},
+{
+"t": 57.8025,
+"frame": 3468.1,
+"beat": 105.971,
+"kind": "kick",
+"strength": 0.5
+},
+{
+"t": 58.0065,
+"frame": 3480.4,
+"beat": 106.345,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 58.1172,
+"frame": 3487.0,
+"beat": 106.548,
+"kind": "kick",
+"strength": 0.46
+},
+{
+"t": 58.4372,
+"frame": 3506.2,
+"beat": 107.135,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 58.5705,
+"frame": 3514.2,
+"beat": 107.379,
+"kind": "kick",
+"strength": 0.46
+},
+{
+"t": 58.9238,
+"frame": 3535.4,
+"beat": 108.027,
+"kind": "hat",
+"strength": 0.55
+},
+{
+"t": 59.1438,
+"frame": 3548.6,
+"beat": 108.43,
+"kind": "kick",
+"strength": 0.59
+},
+{
+"t": 60.0052,
+"frame": 3600.3,
+"beat": 110.009,
+"kind": "kick",
+"strength": 0.69
+},
+{
+"t": 60.4185,
+"frame": 3625.1,
+"beat": 110.767,
+"kind": "kick",
+"strength": 0.5
+},
+{
+"t": 60.5785,
+"frame": 3634.7,
+"beat": 111.061,
+"kind": "kick",
+"strength": 0.63
+},
+{
+"t": 60.8478,
+"frame": 3650.9,
+"beat": 111.554,
+"kind": "kick",
+"strength": 0.7
+},
+{
+"t": 60.9998,
+"frame": 3660.0,
+"beat": 111.833,
+"kind": "kick",
+"strength": 0.59
+},
+{
+"t": 61.1012,
+"frame": 3666.1,
+"beat": 112.019,
+"kind": "kick",
+"strength": 0.72
+},
+{
+"t": 61.5372,
+"frame": 3692.2,
+"beat": 112.818,
+"kind": "kick",
+"strength": 0.62
+},
+{
+"t": 61.7172,
+"frame": 3703.0,
+"beat": 113.148,
+"kind": "kick",
+"strength": 0.72
+},
+{
+"t": 62.1945,
+"frame": 3731.7,
+"beat": 114.023,
+"kind": "kick",
+"strength": 0.46
+},
+{
+"t": 63.5198,
+"frame": 3811.2,
+"beat": 116.453,
+"kind": "kick",
+"strength": 0.66
+},
+{
+"t": 63.6798,
+"frame": 3820.8,
+"beat": 116.746,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 63.7745,
+"frame": 3826.5,
+"beat": 116.92,
+"kind": "kick",
+"strength": 0.52
+},
+{
+"t": 63.8052,
+"frame": 3828.3,
+"beat": 116.976,
+"kind": "snare",
+"strength": 0.59
+},
+{
+"t": 64.0772,
+"frame": 3844.6,
+"beat": 117.475,
+"kind": "kick",
+"strength": 0.52
+},
+{
+"t": 64.0798,
+"frame": 3844.8,
+"beat": 117.48,
+"kind": "snare",
+"strength": 0.48
+},
+{
+"t": 64.3518,
+"frame": 3861.1,
+"beat": 117.978,
+"kind": "snare",
+"strength": 0.53
+},
+{
+"t": 64.6225,
+"frame": 3877.4,
+"beat": 118.475,
+"kind": "snare",
+"strength": 0.51
+},
+{
+"t": 64.7038,
+"frame": 3882.2,
+"beat": 118.624,
+"kind": "kick",
+"strength": 0.63
+},
+{
+"t": 64.8945,
+"frame": 3893.7,
+"beat": 118.973,
+"kind": "snare",
+"strength": 0.61
+},
+{
+"t": 64.9132,
+"frame": 3894.8,
+"beat": 119.007,
+"kind": "kick",
+"strength": 0.67
+},
+{
+"t": 65.5225,
+"frame": 3931.4,
+"beat": 120.125,
+"kind": "kick",
+"strength": 0.47
+},
+{
+"t": 65.7132,
+"frame": 3942.8,
+"beat": 120.474,
+"kind": "snare",
+"strength": 0.49
+},
+{
+"t": 65.7278,
+"frame": 3943.7,
+"beat": 120.501,
+"kind": "kick",
+"strength": 0.46
+},
+{
+"t": 65.8825,
+"frame": 3953.0,
+"beat": 120.785,
+"kind": "kick",
+"strength": 0.51
+},
+{
+"t": 65.9892,
+"frame": 3959.4,
+"beat": 120.98,
+"kind": "snare",
+"strength": 0.5
+},
+{
+"t": 66.0038,
+"frame": 3960.2,
+"beat": 121.007,
+"kind": "kick",
+"strength": 0.46
+},
+{
+"t": 66.2772,
+"frame": 3976.6,
+"beat": 121.508,
+"kind": "kick",
+"strength": 0.45
+},
+{
+"t": 66.4012,
+"frame": 3984.1,
+"beat": 121.735,
+"kind": "kick",
+"strength": 0.6
+},
+{
+"t": 66.5892,
+"frame": 3995.4,
+"beat": 122.08,
+"kind": "kick",
+"strength": 0.47
+},
+{
+"t": 66.6958,
+"frame": 4001.8,
+"beat": 122.276,
+"kind": "kick",
+"strength": 0.49
+},
+{
+"t": 67.0852,
+"frame": 4025.1,
+"beat": 122.989,
+"kind": "snare",
+"strength": 0.45
+},
+{
+"t": 68.1772,
+"frame": 4090.6,
+"beat": 124.991,
+"kind": "snare",
+"strength": 0.48
+},
+{
+"t": 68.4185,
+"frame": 4105.1,
+"beat": 125.434,
+"kind": "kick",
+"strength": 0.49
+},
+{
+"t": 68.5918,
+"frame": 4115.5,
+"beat": 125.752,
+"kind": "kick",
+"strength": 0.45
+},
+{
+"t": 68.7065,
+"frame": 4122.4,
+"beat": 125.962,
+"kind": "kick",
+"strength": 0.59
+},
+{
+"t": 69.2838,
+"frame": 4157.0,
+"beat": 127.02,
+"kind": "kick",
+"strength": 0.47
+},
+{
+"t": 69.4118,
+"frame": 4164.7,
+"beat": 127.255,
+"kind": "kick",
+"strength": 0.45
+},
+{
+"t": 69.5478,
+"frame": 4172.9,
+"beat": 127.504,
+"kind": "kick",
+"strength": 0.51
+},
+{
+"t": 69.7265,
+"frame": 4183.6,
+"beat": 127.832,
+"kind": "kick",
+"strength": 0.5
+},
+{
+"t": 69.8292,
+"frame": 4189.8,
+"beat": 128.02,
+"kind": "kick",
+"strength": 0.76
+},
+{
+"t": 70.3598,
+"frame": 4221.6,
+"beat": 128.993,
+"kind": "snare",
+"strength": 0.51
+},
+{
+"t": 71.4492,
+"frame": 4286.9,
+"beat": 130.99,
+"kind": "snare",
+"strength": 0.61
+},
+{
+"t": 71.4572,
+"frame": 4287.4,
+"beat": 131.005,
+"kind": "kick",
+"strength": 1.28
+},
+{
+"t": 71.9852,
+"frame": 4319.1,
+"beat": 131.973,
+"kind": "snare",
+"strength": 1.27
+},
+{
+"t": 71.9972,
+"frame": 4319.8,
+"beat": 131.995,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 72.1012,
+"frame": 4326.1,
+"beat": 132.185,
+"kind": "kick",
+"strength": 0.63
+},
+{
+"t": 72.2758,
+"frame": 4336.6,
+"beat": 132.506,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 72.5345,
+"frame": 4352.1,
+"beat": 132.98,
+"kind": "snare",
+"strength": 0.94
+},
+{
+"t": 72.5438,
+"frame": 4352.6,
+"beat": 132.997,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 72.6398,
+"frame": 4358.4,
+"beat": 133.173,
+"kind": "kick",
+"strength": 0.77
+},
+{
+"t": 72.7292,
+"frame": 4363.8,
+"beat": 133.337,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 72.8078,
+"frame": 4368.5,
+"beat": 133.481,
+"kind": "snare",
+"strength": 1.29
+},
+{
+"t": 72.8252,
+"frame": 4369.5,
+"beat": 133.513,
+"kind": "kick",
+"strength": 1.01
+},
+{
+"t": 73.0785,
+"frame": 4384.7,
+"beat": 133.977,
+"kind": "snare",
+"strength": 1.05
+},
+{
+"t": 73.0905,
+"frame": 4385.4,
+"beat": 133.999,
+"kind": "kick",
+"strength": 0.61
+},
+{
+"t": 73.1865,
+"frame": 4391.2,
+"beat": 134.175,
+"kind": "kick",
+"strength": 0.55
+},
+{
+"t": 73.3585,
+"frame": 4401.5,
+"beat": 134.491,
+"kind": "snare",
+"strength": 0.61
+},
+{
+"t": 73.4905,
+"frame": 4409.4,
+"beat": 134.733,
+"kind": "snare",
+"strength": 1.0
+},
+{
+"t": 73.5025,
+"frame": 4410.1,
+"beat": 134.755,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 73.6252,
+"frame": 4417.5,
+"beat": 134.979,
+"kind": "snare",
+"strength": 0.77
+},
+{
+"t": 73.7465,
+"frame": 4424.8,
+"beat": 135.202,
+"kind": "kick",
+"strength": 0.91
+},
+{
+"t": 73.8985,
+"frame": 4433.9,
+"beat": 135.481,
+"kind": "snare",
+"strength": 1.18
+},
+{
+"t": 73.9118,
+"frame": 4434.7,
+"beat": 135.505,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 74.1692,
+"frame": 4450.2,
+"beat": 135.977,
+"kind": "snare",
+"strength": 1.22
+},
+{
+"t": 74.2292,
+"frame": 4453.8,
+"beat": 136.087,
+"kind": "kick",
+"strength": 0.97
+},
+{
+"t": 74.3652,
+"frame": 4461.9,
+"beat": 136.336,
+"kind": "kick",
+"strength": 0.64
+},
+{
+"t": 74.4452,
+"frame": 4466.7,
+"beat": 136.483,
+"kind": "snare",
+"strength": 0.64
+},
+{
+"t": 74.5772,
+"frame": 4474.6,
+"beat": 136.725,
+"kind": "snare",
+"strength": 1.02
+},
+{
+"t": 74.5852,
+"frame": 4475.1,
+"beat": 136.739,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 74.7158,
+"frame": 4482.9,
+"beat": 136.979,
+"kind": "snare",
+"strength": 0.83
+},
+{
+"t": 74.7278,
+"frame": 4483.7,
+"beat": 137.001,
+"kind": "kick",
+"strength": 0.47
+},
+{
+"t": 74.8225,
+"frame": 4489.4,
+"beat": 137.175,
+"kind": "kick",
+"strength": 0.96
+},
+{
+"t": 74.9212,
+"frame": 4495.3,
+"beat": 137.355,
+"kind": "kick",
+"strength": 0.68
+},
+{
+"t": 74.9892,
+"frame": 4499.4,
+"beat": 137.48,
+"kind": "snare",
+"strength": 1.03
+},
+{
+"t": 75.0145,
+"frame": 4500.9,
+"beat": 137.527,
+"kind": "kick",
+"strength": 0.77
+},
+{
+"t": 75.2612,
+"frame": 4515.7,
+"beat": 137.979,
+"kind": "snare",
+"strength": 1.24
+},
+{
+"t": 75.2705,
+"frame": 4516.2,
+"beat": 137.996,
+"kind": "kick",
+"strength": 1.32
+},
+{
+"t": 75.3665,
+"frame": 4522.0,
+"beat": 138.172,
+"kind": "kick",
+"strength": 0.9
+},
+{
+"t": 75.4558,
+"frame": 4527.3,
+"beat": 138.336,
+"kind": "kick",
+"strength": 0.66
+},
+{
+"t": 75.5425,
+"frame": 4532.6,
+"beat": 138.495,
+"kind": "snare",
+"strength": 1.01
+},
+{
+"t": 75.5518,
+"frame": 4533.1,
+"beat": 138.512,
+"kind": "kick",
+"strength": 0.99
+},
+{
+"t": 75.6652,
+"frame": 4539.9,
+"beat": 138.719,
+"kind": "snare",
+"strength": 0.62
+},
+{
+"t": 75.7998,
+"frame": 4548.0,
+"beat": 138.966,
+"kind": "kick",
+"strength": 0.45
+},
+{
+"t": 75.8078,
+"frame": 4548.5,
+"beat": 138.981,
+"kind": "snare",
+"strength": 0.66
+},
+{
+"t": 75.8918,
+"frame": 4553.5,
+"beat": 139.135,
+"kind": "kick",
+"strength": 0.83
+},
+{
+"t": 76.0012,
+"frame": 4560.1,
+"beat": 139.335,
+"kind": "kick",
+"strength": 0.48
+},
+{
+"t": 76.0825,
+"frame": 4565.0,
+"beat": 139.485,
+"kind": "snare",
+"strength": 1.02
+},
+{
+"t": 76.0918,
+"frame": 4565.5,
+"beat": 139.502,
+"kind": "kick",
+"strength": 1.1
+},
+{
+"t": 76.2238,
+"frame": 4573.4,
+"beat": 139.744,
+"kind": "kick",
+"strength": 0.53
+},
+{
+"t": 76.3518,
+"frame": 4581.1,
+"beat": 139.978,
+"kind": "snare",
+"strength": 1.03
+},
+{
+"t": 76.3625,
+"frame": 4581.8,
+"beat": 139.998,
+"kind": "kick",
+"strength": 0.88
+},
+{
+"t": 76.4585,
+"frame": 4587.5,
+"beat": 140.174,
+"kind": "kick",
+"strength": 0.72
+},
+{
+"t": 76.6198,
+"frame": 4597.2,
+"beat": 140.47,
+"kind": "kick",
+"strength": 0.47
+},
+{
+"t": 76.6318,
+"frame": 4597.9,
+"beat": 140.492,
+"kind": "snare",
+"strength": 0.47
+},
+{
+"t": 76.7412,
+"frame": 4604.5,
+"beat": 140.692,
+"kind": "kick",
+"strength": 0.51
+},
+{
+"t": 76.8985,
+"frame": 4613.9,
+"beat": 140.981,
+"kind": "snare",
+"strength": 0.95
+},
+{
+"t": 76.9078,
+"frame": 4614.5,
+"beat": 140.998,
+"kind": "kick",
+"strength": 1.5
+},
+{
+"t": 77.0105,
+"frame": 4620.6,
+"beat": 141.186,
+"kind": "kick",
+"strength": 0.7
+},
+{
+"t": 77.1732,
+"frame": 4630.4,
+"beat": 141.484,
+"kind": "snare",
+"strength": 0.91
+},
+{
+"t": 77.1865,
+"frame": 4631.2,
+"beat": 141.509,
+"kind": "kick",
+"strength": 1.45
+},
+{
+"t": 77.4438,
+"frame": 4646.6,
+"beat": 141.98,
+"kind": "snare",
+"strength": 1.07
+},
+{
+"t": 77.4545,
+"frame": 4647.3,
+"beat": 142.0,
+"kind": "kick",
+"strength": 0.83
+},
+{
+"t": 77.5558,
+"frame": 4653.4,
+"beat": 142.186,
+"kind": "kick",
+"strength": 0.74
+},
+{
+"t": 77.6638,
+"frame": 4659.8,
+"beat": 142.384,
+"kind": "kick",
+"strength": 0.57
+},
+{
+"t": 77.8545,
+"frame": 4671.3,
+"beat": 142.733,
+"kind": "snare",
+"strength": 0.96
+},
+{
+"t": 77.8638,
+"frame": 4671.8,
+"beat": 142.75,
+"kind": "kick",
+"strength": 1.31
+},
+{
+"t": 77.9892,
+"frame": 4679.4,
+"beat": 142.98,
+"kind": "snare",
+"strength": 0.84
+},
+{
+"t": 77.9945,
+"frame": 4679.7,
+"beat": 142.99,
+"kind": "kick",
+"strength": 0.47
+},
+{
+"t": 78.1012,
+"frame": 4686.1,
+"beat": 143.185,
+"kind": "kick",
+"strength": 0.69
+},
+{
+"t": 78.2652,
+"frame": 4695.9,
+"beat": 143.486,
+"kind": "snare",
+"strength": 0.9
+},
+{
+"t": 78.2812,
+"frame": 4696.9,
+"beat": 143.515,
+"kind": "kick",
+"strength": 1.06
+},
+{
+"t": 78.5345,
+"frame": 4712.1,
+"beat": 143.98,
+"kind": "snare",
+"strength": 0.97
+},
+{
+"t": 78.5425,
+"frame": 4712.6,
+"beat": 143.995,
+"kind": "kick",
+"strength": 1.25
+},
+{
+"t": 78.6398,
+"frame": 4718.4,
+"beat": 144.173,
+"kind": "kick",
+"strength": 0.91
+},
+{
+"t": 78.7398,
+"frame": 4724.4,
+"beat": 144.356,
+"kind": "kick",
+"strength": 0.61
+},
+{
+"t": 78.9478,
+"frame": 4736.9,
+"beat": 144.738,
+"kind": "snare",
+"strength": 0.83
+},
+{
+"t": 78.9558,
+"frame": 4737.3,
+"beat": 144.752,
+"kind": "kick",
+"strength": 1.32
+},
+{
+"t": 79.0812,
+"frame": 4744.9,
+"beat": 144.982,
+"kind": "snare",
+"strength": 0.59
+},
+{
+"t": 79.1652,
+"frame": 4749.9,
+"beat": 145.136,
+"kind": "kick",
+"strength": 0.74
+},
+{
+"t": 79.3558,
+"frame": 4761.4,
+"beat": 145.486,
+"kind": "snare",
+"strength": 0.76
+},
+{
+"t": 79.3665,
+"frame": 4762.0,
+"beat": 145.505,
+"kind": "kick",
+"strength": 0.96
+},
+{
+"t": 79.6265,
+"frame": 4777.6,
+"beat": 145.982,
+"kind": "snare",
+"strength": 0.78
+},
+{
+"t": 79.6345,
+"frame": 4778.1,
+"beat": 145.997,
+"kind": "kick",
+"strength": 1.12
+},
+{
+"t": 79.7305,
+"frame": 4783.8,
+"beat": 146.173,
+"kind": "kick",
+"strength": 0.87
+},
+{
+"t": 79.8198,
+"frame": 4789.2,
+"beat": 146.336,
+"kind": "kick",
+"strength": 0.67
+},
+{
+"t": 79.9012,
+"frame": 4794.1,
+"beat": 146.485,
+"kind": "snare",
+"strength": 0.84
+},
+{
+"t": 79.9172,
+"frame": 4795.0,
+"beat": 146.515,
+"kind": "kick",
+"strength": 1.06
+},
+{
+"t": 80.0452,
+"frame": 4802.7,
+"beat": 146.749,
+"kind": "snare",
+"strength": 0.57
+},
+{
+"t": 80.1718,
+"frame": 4810.3,
+"beat": 146.982,
+"kind": "snare",
+"strength": 0.51
+},
+{
+"t": 80.2292,
+"frame": 4813.8,
+"beat": 147.087,
+"kind": "kick",
+"strength": 0.86
+},
+{
+"t": 80.3652,
+"frame": 4821.9,
+"beat": 147.336,
+"kind": "kick",
+"strength": 0.57
+},
+{
+"t": 80.4478,
+"frame": 4826.9,
+"beat": 147.488,
+"kind": "snare",
+"strength": 0.68
+},
+{
+"t": 80.4598,
+"frame": 4827.6,
+"beat": 147.51,
+"kind": "kick",
+"strength": 0.73
+}
+]
