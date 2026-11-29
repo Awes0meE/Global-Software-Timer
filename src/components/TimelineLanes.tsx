@@ -12,8 +12,10 @@
 //   - The readout of the block under the pointer: its time range, the name of that time and how long it was.
 //   - Pointer and keyboard: pressing a label toggles the spotlight; pressing or dragging in the plot moves the
 //     playhead; the two keys are real buttons. While a drag seeks, the root carries [data-drag].
-//   - Motion: opening lets the new rows cascade in while the panel grows; closing is quicker. Only transform,
-//     opacity and clip-path move (Web Animations, scaled by 动画速度); with 减少动画 the rows just dissolve.
+//   - Motion: opening lets the new rows cascade in while the panel grows; closing is quicker, and when the page is
+//     scrolled further than the shorter page allows, it scrolls the page back over the closing instead of jumping
+//     after it (foldGlide.ts, shared with the ledger). Only transform, opacity and clip-path move (Web Animations,
+//     or frame by frame for that scroll-back; scaled by 动画速度); with 减少动画 the rows just dissolve.
 // The expand state lives here for the visit only; it is not stored. The pinned ruler and band are the track's.
 import {
   memo,
@@ -45,6 +47,7 @@ import {
   type TimelineDay,
 } from "../timeline/model";
 import { colorProperty, dayList, swatch, type ThemeId } from "../timeline/palette";
+import { edgeOf, glide, scrollBack, scrollerOf, type Glide } from "./foldGlide";
 import { LaneStrip, type LaneStripSeg, type LaneTier } from "./LaneStrip";
 import { SoftwareIcon } from "./SoftwareIcon";
 import "./TimelineLanes.css";
@@ -78,6 +81,13 @@ export interface TimelineLanesProps {
 }
 
 const HOUR = 3_600_000;
+
+/** The panels after the lanes' panel: they move up with its edge while the list closes. */
+function panelsAfter(panel: HTMLElement): HTMLElement[] {
+  const found: HTMLElement[] = [];
+  for (let node = panel.nextElementSibling; node; node = node.nextElementSibling) found.push(node as HTMLElement);
+  return found;
+}
 /** Above this span the collapsed list also takes software with only a 窗口 in the 视窗 (the ledger's whole-day rule). */
 const WHOLE_SPAN_MS = 8 * HOUR;
 
@@ -474,8 +484,9 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
   /** Set right before an opening: the list's height then, and how far it was open. */
   const opening = useRef<{ height: number; from: Open } | null>(null);
   const busy = useRef(false);
-  /** A closing under way: its animations (on the panel and the panels after it) and its fallback timer. */
-  const closing = useRef<{ made: Animation[]; timer: number } | null>(null);
+  /** A closing under way: its animations (on the panel and the panels after it), its frame-by-frame part, and its
+   * fallback timer. */
+  const closing = useRef<{ made: Animation[]; glide: Glide | null; timer: number } | null>(null);
   // Leaving mid-closing (another date, an empty day, another page): nothing is left held on the panels below.
   useEffect(
     () => () => {
@@ -484,6 +495,7 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
       busy.current = false;
       if (!running) return;
       window.clearTimeout(running.timer);
+      running.glide?.stop();
       for (const animation of running.made) animation.cancel();
     },
     [],
@@ -497,12 +509,10 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
   const slide = (from: number, to: number, duration: number, easing: string, hold: boolean): Animation[] => {
     const panel = rootRef.current?.closest<HTMLElement>(".panel");
     if (!panel || typeof panel.animate !== "function") return [];
-    const radius = getComputedStyle(panel).borderTopLeftRadius || "16px";
+    const edge = edgeOf(panel);
     const options: KeyframeAnimationOptions = { duration, easing, fill: hold ? "forwards" : "none" };
-    const made = [panel.animate([{ clipPath: `inset(0 0 ${from}px 0 round ${radius})` }, { clipPath: `inset(0 0 ${to}px 0 round ${radius})` }], options)];
-    for (let node = panel.nextElementSibling; node; node = node.nextElementSibling) {
-      made.push(node.animate([{ transform: `translateY(${-from}px)` }, { transform: `translateY(${-to}px)` }], options));
-    }
+    const made = [panel.animate([{ clipPath: edge(from) }, { clipPath: edge(to) }], options)];
+    for (const node of panelsAfter(panel)) made.push(node.animate([{ transform: `translateY(${-from}px)` }, { transform: `translateY(${-to}px)` }], options));
     return made;
   };
 
@@ -550,9 +560,15 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
     busy.current = true;
     clearTip();
     const duration = SHUT_MS * motionScale();
-    const made = slide(0, delta, duration, MOTION_EASE_IN, true);
+    // Scrolled further than the shorter page allows (「收起」 near the bottom of the page): the page scrolls back
+    // over the closing instead of jumping back after it (foldGlide.ts, as the ledger does).
+    const panel = root.closest<HTMLElement>(".panel");
+    const scroller = panel ? scrollerOf(panel) : null;
+    const lift = scroller ? scrollBack(scroller, delta) : 0;
+    const glided = panel && scroller && lift > 0 ? glide(panel, panelsAfter(panel), scroller, delta, lift, duration) : null;
+    const made = glided ? [] : slide(0, delta, duration, MOTION_EASE_IN, true);
     for (const node of going) made.push(node.animate([{ opacity: 1 }, { opacity: 0 }], { duration: duration * 0.7, easing: "linear", fill: "forwards" }));
-    const running = { made, timer: 0 };
+    const running = { made, glide: glided, timer: 0 };
     const end = () => {
       // Done already, or the lanes are gone (the unmount cancelled everything).
       if (closing.current !== running) return;
@@ -560,13 +576,14 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
       window.clearTimeout(running.timer);
       // The shorter list is laid out in the very frame the animations let go.
       flushSync(() => setOpen(next));
+      glided?.stop();
       for (const animation of made) animation.cancel();
       busy.current = false;
     };
     closing.current = running;
     // A window that draws no frames ends it by the clock.
     running.timer = window.setTimeout(end, duration + 400);
-    void Promise.all(made.map((animation) => animation.finished)).then(end, end);
+    void Promise.all([...made.map((animation) => animation.finished), glided?.done]).then(end, end);
   };
 
   const row = (key: string, tier: LaneTier) => (

@@ -17,6 +17,7 @@ import {
 } from "../timeline/model";
 import { colorProperty } from "../timeline/palette";
 import { useFrameView } from "../timeline/useFrameView";
+import { edgeOf, glide, scrollBack, scrollerOf, type Glide } from "./foldGlide";
 import { SoftwareIcon } from "./SoftwareIcon";
 import "./TimelinePanels.css";
 
@@ -67,54 +68,12 @@ function topRows(rows: LedgerRow[], spot: string | null): LedgerRow[] {
   return spotRow ? [...rows.slice(0, TOP - 1), spotRow] : top;
 }
 
-/** The box the page scrolls in: the nearest ancestor that scrolls up and down, else the document's. */
-function scrollerOf(node: Element): Element | null {
-  for (let parent = node.parentElement; parent && parent !== document.body; parent = parent.parentElement) {
-    if (/^(auto|scroll|overlay)$/.test(getComputedStyle(parent).overflowY)) return parent;
-  }
-  return document.scrollingElement;
-}
-
-/**
- * How far `scroller` will move back by itself once the page is `shorter` px shorter: it is scrolled further than
- * the shorter page allows (the usual case for 「收起」, which sits at the very bottom when the table is open).
- */
-function scrollBack(scroller: Element, shorter: number): number {
-  const { scrollTop, scrollHeight, clientHeight } = scroller;
-  return Math.min(shorter, Math.max(0, scrollTop - Math.max(0, scrollHeight - shorter - clientHeight)));
-}
-
-/** A CSS `cubic-bezier(...)` as a function of time 0..1, for motion driven frame by frame. */
-function bezierOf(easing: string): (t: number) => number {
-  const [x1, y1, x2, y2] = (easing.match(/-?[\d.]+/g) ?? ["0", "0", "1", "1"]).map(Number);
-  const at = (p1: number, p2: number, s: number) => 3 * (1 - s) * (1 - s) * s * p1 + 3 * (1 - s) * s * s * p2 + s * s * s;
-  return (t) => {
-    if (t <= 0) return 0;
-    if (t >= 1) return 1;
-    let low = 0;
-    let high = 1;
-    for (let step = 0; step < 24; step += 1) {
-      const mid = (low + high) / 2;
-      if (at(x1, x2, mid) < t) low = mid;
-      else high = mid;
-    }
-    return at(y1, y2, (low + high) / 2);
-  };
-}
-const easeIn = bezierOf(MOTION_EASE_IN);
-
 /** What follows the table and moves with the panel's edge: the key and the lines in the panel, anything after it. */
 function followers(panel: HTMLElement): HTMLElement[] {
   const found: HTMLElement[] = [];
   for (let node = panel.querySelector(".tl-ledger-table")?.nextElementSibling; node; node = node.nextElementSibling) found.push(node as HTMLElement);
   for (let node = panel.nextElementSibling; node; node = node.nextElementSibling) found.push(node as HTMLElement);
   return found;
-}
-
-/** The frame-by-frame part of a closing (`glide`). */
-interface Glide {
-  done: Promise<void>;
-  stop: () => void;
 }
 
 const Chevron = () => (
@@ -204,11 +163,6 @@ export function TimelineLedger({
   const rowNodes = () => Array.from(bodyRef.current?.rows ?? []);
   const keyOf = (node: HTMLTableRowElement) => node.dataset.key ?? "";
 
-  const edgeAt = (panel: HTMLElement) => {
-    const radius = getComputedStyle(panel).borderTopLeftRadius || "16px";
-    return (inset: number) => `inset(0 0 ${inset}px 0 round ${radius})`;
-  };
-
   /**
    * The panel's edge and what follows the table, moved as if the panel were `from`..`to` px shorter than it is laid
    * out (the lanes' slide: the edge is a clip-path, the rest transforms).
@@ -216,48 +170,11 @@ export function TimelineLedger({
   const slide = (from: number, to: number, duration: number, easing: string, hold: boolean): Animation[] => {
     const panel = panelRef.current;
     if (!panel) return [];
-    const edge = edgeAt(panel);
+    const edge = edgeOf(panel);
     const options: KeyframeAnimationOptions = { duration, easing, fill: hold ? "forwards" : "none" };
     const made = [panel.animate([{ clipPath: edge(from) }, { clipPath: edge(to) }], options)];
     for (const node of followers(panel)) made.push(node.animate([{ transform: `translateY(${-from}px)` }, { transform: `translateY(${-to}px)` }], options));
     return made;
-  };
-
-  /**
-   * Closing when the page is scrolled further than the shorter page allows: the page scrolls back by `lift` over
-   * the closing, while the edge and what follows the table slide up by `delta`, so the last frame is the layout
-   * the shorter table gets. Frame by frame on one clock, so the scrolling and the slide never drift apart; nothing
-   * above the ledger is moved but by the page's own scrolling, so the sticky heads up there stay right.
-   */
-  const glide = (panel: HTMLElement, scroller: Element, delta: number, lift: number, duration: number): Glide => {
-    const edge = edgeAt(panel);
-    const movers = followers(panel);
-    const from = scroller.scrollTop;
-    let frame = 0;
-    let first: number | null = null;
-    let finish = () => {};
-    const done = new Promise<void>((resolve) => {
-      finish = resolve;
-    });
-    const tick = (now: number) => {
-      first ??= now;
-      const t = Math.min(1, (now - first) / duration);
-      const e = easeIn(t);
-      panel.style.clipPath = edge(delta * e);
-      for (const node of movers) node.style.transform = `translateY(${-delta * e}px)`;
-      scroller.scrollTop = from - lift * e;
-      if (t < 1) frame = requestAnimationFrame(tick);
-      else finish();
-    };
-    frame = requestAnimationFrame(tick);
-    return {
-      done,
-      stop: () => {
-        cancelAnimationFrame(frame);
-        panel.style.clipPath = "";
-        for (const node of movers) node.style.transform = "";
-      },
-    };
   };
 
   const openUp = () => {
@@ -330,7 +247,7 @@ export function TimelineLedger({
     const duration = SHUT_MS * motionScale();
     const scroller = scrollerOf(panel);
     const lift = scroller ? scrollBack(scroller, delta) : 0;
-    const glided = scroller && lift > 0 ? glide(panel, scroller, delta, lift, duration) : null;
+    const glided = scroller && lift > 0 ? glide(panel, followers(panel), scroller, delta, lift, duration) : null;
     const made = glided ? [] : slide(0, delta, duration, MOTION_EASE_IN, true);
     const leaving = nodes.filter((node) => !kept.has(keyOf(node)));
     let place = 0;

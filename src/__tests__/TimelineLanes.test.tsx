@@ -390,6 +390,92 @@ describe("motion", () => {
     height.mockRestore();
   });
 
+  /** The lanes' panel and one after it, in a page that scrolls (`overflow-y: auto`), with a panel above them. */
+  function inScroller(metrics: { scrollTop: number; scrollHeight: number; clientHeight: number }) {
+    const scroller = document.createElement("div");
+    scroller.style.overflowY = "auto";
+    const host = document.createElement("div");
+    scroller.append(host);
+    document.body.append(scroller);
+    for (const [name, value] of Object.entries(metrics)) {
+      Object.defineProperty(scroller, name, { configurable: true, writable: true, value });
+    }
+    const view = render(
+      <main>
+        <section className="panel" data-testid="above" />
+        <section className="panel" data-testid="lanes-panel">
+          <TimelineLanes {...props()} />
+        </section>
+        <section className="panel" data-testid="below" />
+      </main>,
+      { container: host },
+    );
+    return { scroller, view };
+  }
+  const nextFrame = () => act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  const goingHeight = (container: HTMLElement) =>
+    Array.from(container.querySelectorAll<HTMLElement>("[data-open]")).filter((node) => Number(node.dataset.open) > 0).length * 20;
+
+  it("closing at the bottom of the page scrolls it back on the way, and ends where the shorter page sits", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(20);
+    // Scrolled to 480 of 500: the shorter page can only scroll to 500 - delta, so it has to come back.
+    const { scroller, view } = inScroller({ scrollTop: 480, scrollHeight: 1000, clientHeight: 500 });
+    try {
+      await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+      const delta = goingHeight(view.container);
+      expect(delta).toBeGreaterThan(20);
+      const lift = 480 - (500 - delta);
+      calls = [];
+      fireEvent.click(screen.getByRole("button", { name: "收起" }));
+      const panel = screen.getByTestId("lanes-panel");
+      const below = screen.getByTestId("below");
+      // Part way: the page has scrolled back some of `lift`, the panel's edge and the panel below have risen the
+      // same share of `delta`.
+      for (let frame = 0; frame < 30 && !(scroller.scrollTop < 480 - lift / 4); frame += 1) await nextFrame();
+      const back = (480 - scroller.scrollTop) / lift;
+      expect(back).toBeGreaterThan(0);
+      expect(back).toBeLessThan(1);
+      expect(-Number(/translateY\((-?[\d.]+)px\)/.exec(below.style.transform)?.[1]) / delta).toBeCloseTo(back, 5);
+      expect(Number(/^inset\(0 0 ([\d.]+)px 0/.exec(panel.style.clipPath)?.[1]) / delta).toBeCloseTo(back, 5);
+      for (let frame = 0; frame < 60 && rowKeys(view.container, "window").length > 0; frame += 1) await nextFrame();
+      expect(rowKeys(view.container, "window")).toEqual([]);
+      // The last frame was the shorter page's own scroll position: no jump, and nothing is left on the elements.
+      expect(scroller.scrollTop).toBe(480 - lift);
+      expect(panel.style.clipPath).toBe("");
+      expect(below.style.transform).toBe("");
+      // Only the rows that go fade by Web Animations; nothing above is moved but by the scrolling.
+      expect(calls.filter((call) => call.node === panel || call.node === below)).toEqual([]);
+      expect(calls.filter((call) => call.node === screen.getByTestId("above"))).toEqual([]);
+    } finally {
+      view.unmount();
+      scroller.remove();
+    }
+  });
+
+  it("closing higher up the page only slides the edge and the panels below", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(20);
+    const { scroller, view } = inScroller({ scrollTop: 100, scrollHeight: 1000, clientHeight: 500 });
+    try {
+      await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+      calls = [];
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "收起" }));
+        await Promise.resolve();
+      });
+      const delta = 20 * calls.filter((call) => call.keyframes[1]?.opacity === 0).length;
+      const [edge] = calls.filter((call) => call.node === screen.getByTestId("lanes-panel"));
+      expect(edge.keyframes.map((frame) => /^inset\(0 0 ([\d.]+)px 0 round /.exec(String(frame.clipPath))?.[1])).toEqual(["0", String(delta)]);
+      expect(delta).toBeGreaterThan(20);
+      expect(scroller.scrollTop).toBe(100);
+      expect(calls.filter((call) => call.node === screen.getByTestId("above"))).toEqual([]);
+    } finally {
+      view.unmount();
+      scroller.remove();
+    }
+  });
+
   it("with 减少动画 the new rows only dissolve", async () => {
     const user = userEvent.setup();
     document.documentElement.dataset.motion = "reduced";
