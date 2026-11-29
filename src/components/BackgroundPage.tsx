@@ -228,7 +228,7 @@ export function BackgroundPage({ date, durationFormat = "decimal_hours", onInval
           <HelpPopover label="什么是后台进程" title="什么是后台进程？" align="start">
             <p>没有窗口、右下角也没有图标的第三方程序。Windows 系统进程不列出；由正在使用的软件启动的子进程，算在那个软件名下。</p>
             <p>内存：运行中的进程显示当前占用，其余显示当日峰值。</p>
-            <p>往日的峰值内存是各软件当日峰值之和，这些峰值不一定同时出现。</p>
+            <p>往日的峰值进程数和峰值内存是各软件当日峰值之和，这些峰值不一定同时出现。</p>
           </HelpPopover>
         </header>
         <div className="usage-scroll" role="region" tabIndex={0} aria-label="后台进程明细">
@@ -373,7 +373,8 @@ export function backgroundReadings(
 
 /**
  * The four figures of a past day's strip: what that day added up to. Nothing ran "now" on a past day, so
- * the live figures go; 峰值内存 adds up each software's peak of the day, like the 峰值内存 column.
+ * the live figures go; 峰值进程数 and 峰值内存 add up each software's peak of the day, like their columns.
+ * Running time is not summed: every software has its own, and their total is no length of time.
  */
 export function pastBackgroundReadings(
   summary: BackgroundPageSummary,
@@ -384,7 +385,7 @@ export function pastBackgroundReadings(
   return [
     { label: "当日 CPU 时间", value: formatCpuSeconds(sum((row) => row.today_cpu_seconds), durationFormat) },
     { label: "当日出现", value: `${summary.rows.length} 个` },
-    { label: "当日后台时长", value: formatDurationZh(sum((row) => row.today_running_seconds), durationFormat) },
+    { label: "峰值进程数", value: `${sum((row) => row.process_count)} 个` },
     { label: "峰值内存", value: formatBytes(sum((row) => row.memory_bytes)) },
   ];
 }
