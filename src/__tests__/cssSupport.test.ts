@@ -16,9 +16,10 @@ import {
 const BLUR_PROPERTY = "backdrop" + "-filter";
 
 describe("CSS test support: parser", () => {
-  it("reads the three stylesheets as raw text", () => {
+  it("reads the stylesheets as raw text", () => {
+    // TowerHand.css, the smallest, is about 570 characters.
     for (const [file, css] of Object.entries(allCss())) {
-      expect(css.length, file).toBeGreaterThan(1000);
+      expect(css.length, file).toBeGreaterThan(400);
     }
     expect(allRules().length).toBeGreaterThan(100);
   });

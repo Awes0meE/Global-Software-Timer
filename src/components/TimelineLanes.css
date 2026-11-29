@@ -1,0 +1,291 @@
+/* The timeline's software lanes (TimelineLanes.tsx). Prefix tl-lanes-. A row is a label and a strip; the strip's
+   drawing has its own stylesheet (LaneStrip.css). The readout's drop is a token of the theme blocks
+   (styles.css, --tl-lanes-card). Motion: transform and opacity, and (TimelineLanes.tsx, as the approved mock) the
+   panel's clip-path while the list opens or closes; every duration is scaled by --motion-scale. */
+
+.tl-lanes {
+  --tl-lanes-fade: calc(160ms * var(--motion-scale));
+  position: relative;
+  padding-top: 2px;
+}
+
+/* ---------- a row: the label column and the strip, on the track's own two columns ---------- */
+
+.tl-lanes-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--tl-lanes-gutter) minmax(0, 1fr);
+  align-items: center;
+}
+
+/* A quiet plate under the hovered or spotlit row, across the label and the plot. */
+.tl-lanes-plate {
+  position: absolute;
+  inset: 0 -10px 0 -8px;
+  border-radius: 7px;
+  background: var(--chip);
+  --muted: var(--ink-2);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--tl-lanes-fade) var(--ease);
+}
+
+.tl-lanes-row.is-hot .tl-lanes-plate {
+  opacity: 1;
+}
+
+.tl-lanes-row.is-spot .tl-lanes-plate {
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+.tl-lanes-label {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 100%;
+  margin: 0;
+  padding: 0 12px 0 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+  transition: opacity var(--tl-lanes-fade) var(--ease);
+}
+
+/* The whole name; it ends in an ellipsis only when the column really is too narrow for it. */
+.tl-lanes-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tl-lanes-row.is-window .tl-lanes-label {
+  padding-left: 1px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tl-lanes-row.is-background .tl-lanes-label {
+  padding-left: 2px;
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 14px;
+}
+
+.tl-lanes-row.is-hot .tl-lanes-label {
+  color: var(--ink);
+}
+
+.tl-lanes-ico {
+  flex: none;
+  display: inline-grid;
+  width: var(--tl-lanes-ico);
+  height: var(--tl-lanes-ico);
+}
+
+.tl-lanes-ico .software-icon {
+  width: var(--tl-lanes-ico);
+  height: var(--tl-lanes-ico);
+  border-radius: calc(var(--tl-lanes-ico) * 0.24);
+}
+
+.tl-lanes-ico .default-mark {
+  font-size: calc(var(--tl-lanes-ico) * 0.5);
+}
+
+/* The strip's box: exactly the plot's width and the row's height. The row takes the pointer, not the drawing. */
+.tl-lanes-strip {
+  position: relative;
+  min-width: 0;
+  height: 100%;
+  pointer-events: none;
+  transition: opacity var(--tl-lanes-fade) var(--ease);
+}
+
+.tl-lanes-strip > * {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* A hover anywhere on the page quiets the other rows; the spotlight steps them well back. */
+.tl-lanes-row.is-quiet :is(.tl-lanes-label, .tl-lanes-strip) {
+  opacity: 0.42;
+}
+
+.tl-lanes-row.is-dim :is(.tl-lanes-label, .tl-lanes-strip) {
+  opacity: 0.2;
+}
+
+.tl-lanes-row.is-dim.is-hot :is(.tl-lanes-label, .tl-lanes-strip) {
+  opacity: 0.7;
+}
+
+/* ---------- the two keys: quiet rows across the whole list ---------- */
+
+.tl-lanes-key {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: calc(100% + 18px);
+  height: 30px;
+  margin: 6px -10px 4px -8px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: color-mix(in srgb, var(--ink) 78%, var(--muted));
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tl-lanes-key::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--chip);
+  --muted: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--edge);
+  opacity: 0.6;
+  transition: opacity var(--tl-lanes-fade) var(--ease);
+}
+
+.tl-lanes-key > * {
+  position: relative;
+}
+
+.tl-lanes-key:hover,
+.tl-lanes-key:focus-visible {
+  color: var(--ink);
+}
+
+.tl-lanes-key:hover::before,
+.tl-lanes-key:focus-visible::before {
+  opacity: 1;
+}
+
+.tl-lanes-key:active::before {
+  opacity: 0.6;
+}
+
+.tl-lanes-key .num {
+  font-size: 12px;
+}
+
+.tl-lanes-chevron {
+  flex: none;
+  width: 14px;
+  transition: transform calc(240ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-lanes-key.is-open .tl-lanes-chevron {
+  transform: rotate(180deg);
+}
+
+.tl-lanes.has-spot .tl-lanes-key {
+  opacity: 0.6;
+}
+
+/* ---------- the readout of the block under the pointer ---------- */
+
+.tl-lanes-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  pointer-events: none;
+  transition: transform calc(180ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-lanes-tip-in {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 12px;
+  background: var(--head-fill);
+  box-shadow:
+    inset 0 1px 0 var(--head-hi),
+    0 0 0 1px color-mix(in srgb, var(--tl-lane-c) 46%, var(--edge-strong)),
+    var(--tl-lanes-card);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 14px;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition:
+    opacity calc(130ms * var(--motion-scale)) var(--ease),
+    transform calc(200ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-lanes-tip.is-on .tl-lanes-tip-in {
+  opacity: 1;
+  transform: none;
+}
+
+.tl-lanes-tip-in > .num {
+  color: var(--ink-2);
+}
+
+.tl-lanes-tip-part strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ---------- the legend in the track's 「?」 popover: a live sample of each level ---------- */
+
+.tl-lanes-legend {
+  display: grid;
+  gap: 2px;
+  padding-top: 2px;
+}
+
+.tl-lanes-legend-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--ink-2);
+  font-size: 13px;
+  line-height: 16px;
+}
+
+.tl-lanes-legend-strip {
+  position: relative;
+  flex: none;
+  display: block;
+}
+
+.tl-lanes-legend-strip > * {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+/* ---------- 减少动画: the readout and the chevron only fade ---------- */
+
+:root[data-motion="reduced"] :is(.tl-lanes-tip, .tl-lanes-tip-in, .tl-lanes-chevron) {
+  transition-property: opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :is(.tl-lanes-tip, .tl-lanes-tip-in, .tl-lanes-chevron) {
+    transition-property: opacity;
+  }
+}

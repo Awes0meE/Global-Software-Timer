@@ -162,6 +162,22 @@
   /* The groove between the segments of a grouped header key; light needs a darker dark line than --nk-lo,
      or the segments read as one pill. */
   --nk-groove: var(--edge-strong);
+  /* 时间轴 (v0.5.0). The 全天轨迹 band: how much of a software's colour a pill, a 挂机 stretch and a close-in tile
+     take, and the glass highlights on them (TimelineTrack.css). The software lanes' strip: the strength of 运行's
+     ribbon, 挂机's twill, the block's frame and the lift under a hovered block (LaneStrip.css), and the drop under
+     the lanes' readout (TimelineLanes.css). */
+  --tl-pill-mix: 82%;
+  --tl-idle-mix: 30%;
+  --tl-tile-mix: 38%;
+  --tl-sheen-hi: rgba(255, 255, 255, 0.26);
+  --tl-bead-hi: rgba(255, 255, 255, 0.4);
+  --tl-strip-run: 0.28;
+  --tl-strip-run-hot: 0.38;
+  --tl-strip-hatch: 0.9;
+  --tl-strip-frame: 0.6;
+  --tl-strip-frame-hot: 0.84;
+  --tl-strip-lift: 0;
+  --tl-lanes-card: 0 10px 20px -12px rgba(40, 50, 90, 0.4), 0 1px 3px -1px rgba(40, 50, 90, 0.14);
 }
 
 :root[data-theme="dark"] {
@@ -251,6 +267,18 @@
   --nk-hover-fill: rgba(255, 255, 255, 0.05);
   --nk-hover-rim: rgba(255, 255, 255, 0.06);
   --nk-groove: var(--nk-lo);
+  --tl-pill-mix: 84%;
+  --tl-idle-mix: 44%;
+  --tl-tile-mix: 74%;
+  --tl-sheen-hi: rgba(255, 255, 255, 0.16);
+  --tl-bead-hi: rgba(255, 255, 255, 0.22);
+  --tl-strip-run: 0.26;
+  --tl-strip-run-hot: 0.36;
+  --tl-strip-hatch: 0.86;
+  --tl-strip-frame: 0.56;
+  --tl-strip-frame-hot: 0.8;
+  --tl-strip-lift: 0.14;
+  --tl-lanes-card: 0 12px 22px -12px rgba(0, 0, 0, 0.75), 0 1px 3px -1px rgba(0, 0, 0, 0.5);
 }
 
 /* 主题色 variant B (v0.4.4): every choice but 蓝 builds the glow from the accent. The blobs keep today's

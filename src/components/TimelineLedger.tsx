@@ -6,12 +6,14 @@ import {
   clockLabel,
   isEmptyDay,
   ledgerForWindow,
+  type LedgerRow,
   longestActiveBlocks,
   softwareName,
   switchSummary,
   windowRangeLabel,
   type TimelineDay,
 } from "../timeline/model";
+import { colorProperty } from "../timeline/palette";
 import { useFrameView } from "../timeline/useFrameView";
 import { SoftwareIcon } from "./SoftwareIcon";
 import "./TimelinePanels.css";
@@ -31,6 +33,10 @@ export interface TimelineLedgerProps {
   spotlightKey: string | null;
   /** A row's click (its key, or null on the spotlit row), Esc anywhere on the page, and the cases above. */
   onSpotlightChange: (key: string | null) => void;
+  /** The software hovered anywhere on the page (band, lanes, ledger): its row lifts. */
+  hoverKey?: string | null;
+  /** The pointer came onto a row (its key) or left it (null). */
+  onHoverKey?: (key: string | null) => void;
 }
 
 const BEFORE_COLLECTION_HINT = "这一天还没窗口记录，运行含后台运行";
@@ -38,7 +44,8 @@ const BEFORE_COLLECTION_HINT = "这一天还没窗口记录，运行含后台运
 /**
  * 视窗台账: a table of the software in the view (软件 / 专注 / 其中活跃 / 窗口 / 切换进入; before per-segment
  * collection 软件 / 运行), the view's range in the title, and under it the 切换 and 最长一段连续专注 lines. A
- * row's click spotlights its software.
+ * row's click spotlights its software. Each row has a bar in its software's colour (the page's palette): its
+ * 专注 against the row with the most, the 其中活跃 part solid (before collection: 运行, all solid).
  */
 export function TimelineLedger({
   day,
@@ -46,6 +53,8 @@ export function TimelineLedger({
   durationFormat = "decimal_hours",
   spotlightKey,
   onSpotlightChange,
+  hoverKey = null,
+  onHoverKey,
 }: TimelineLedgerProps) {
   const { start: a, end: b } = useFrameView(view, day);
   const ledger = useMemo(() => ledgerForWindow(day, a, b), [day, a, b]);
@@ -81,6 +90,11 @@ export function TimelineLedger({
   const runOnly = ledger.columns === "run_only";
   const range = windowRangeLabel(day, a, b);
   const columns = runOnly ? ["软件", "运行"] : ["软件", "专注", "其中活跃", "窗口", "切换进入"];
+  const barOf = (row: LedgerRow) => (runOnly ? row.runSeconds : row.focusSeconds);
+  // Bars are scaled to the software with the most.
+  const most = Math.max(1, ...ledger.rows.map(barOf));
+  // The other rows step back only while the spotlit software has a row in the 视窗.
+  const spotInView = spotlightKey !== null && ledger.rows.some((row) => row.key === spotlightKey);
 
   return (
     <section className="panel tl-ledger" aria-labelledby="tl-ledger-title">
@@ -91,41 +105,59 @@ export function TimelineLedger({
       <table className={`tl-ledger-table${runOnly ? " is-run-only" : ""}`}>
         <thead>
           <tr>
-            {columns.map((label) => (
-              <th key={label} scope="col" title={runOnly && label === "运行" ? BEFORE_COLLECTION_HINT : undefined}>
-                {label}
-              </th>
+            {columns.map((label, index) => (
+              <Fragment key={label}>
+                <th scope="col" title={runOnly && label === "运行" ? BEFORE_COLLECTION_HINT : undefined}>
+                  {label}
+                </th>
+                {index === 0 && <th className="tl-ledger-bar" aria-hidden="true" />}
+              </Fragment>
             ))}
           </tr>
         </thead>
         <tbody>
           {ledger.rows.map((row) => {
             const pressed = row.key === spotlightKey;
-            const color = day.colors.get(row.key);
-            const swatch = { "--tl-swatch": `var(${color ?? "--faint"})` } as CSSProperties;
+            const color = colorProperty(day, row.key);
+            const tint = { "--c": color ? `var(${color}, var(--tl-ledger-neutral))` : "var(--tl-ledger-neutral)" } as CSSProperties;
+            const share = barOf(row) / most;
+            const solid = runOnly || row.focusSeconds <= 0 ? 1 : row.activeSeconds / row.focusSeconds;
+            const state = pressed ? "is-spotlit" : spotInView ? "is-dim" : "";
+            const classes = `${state}${hoverKey === row.key ? " is-hover" : ""}`.trim();
             return (
               <tr
                 key={row.key}
-                className={pressed ? "is-spotlit" : undefined}
+                className={classes || undefined}
+                style={tint}
                 onClick={() => onSpotlightChange(pressed ? null : row.key)}
+                onPointerEnter={onHoverKey ? () => onHoverKey(row.key) : undefined}
+                onPointerLeave={onHoverKey ? () => onHoverKey(null) : undefined}
               >
                 <td>
-                  <span className="tl-ledger-name" style={swatch}>
-                    <i className="tl-swatch" aria-hidden="true" />
+                  <span className="tl-ledger-name">
                     <SoftwareIcon app={{ display_name: row.name, icon_url: row.iconUrl }} size="sm" />
                     <button type="button" aria-pressed={pressed}>
                       {row.name}
                     </button>
                   </span>
                 </td>
+                <td className="tl-ledger-bar" aria-hidden="true">
+                  <span className="tl-ledger-track">
+                    {share > 0 ? (
+                      <i style={{ width: `${(share * 100).toFixed(2)}%` }}>
+                        <u style={{ width: `${(solid * 100).toFixed(2)}%` }} />
+                      </i>
+                    ) : null}
+                  </span>
+                </td>
                 {runOnly ? (
-                  <td className="num">{duration(row.runSeconds)}</td>
+                  <td className="num is-strong">{duration(row.runSeconds)}</td>
                 ) : (
                   <>
-                    <td className="num">{duration(row.focusSeconds)}</td>
-                    <td className="num tl-ledger-dim">{duration(row.activeSeconds)}</td>
-                    <td className="num tl-ledger-dim">{duration(row.windowSeconds)}</td>
-                    <td className="num tl-ledger-dim">{row.switchIns} 次</td>
+                    <td className="num is-strong">{duration(row.focusSeconds)}</td>
+                    <td className="num">{duration(row.activeSeconds)}</td>
+                    <td className="num">{duration(row.windowSeconds)}</td>
+                    <td className="num">{row.switchIns} 次</td>
                   </>
                 )}
               </tr>

@@ -1,0 +1,493 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Profiler, type ProfilerOnRenderCallback } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LaneLegend, laneKeys, TimelineLanes, type TimelineLanesProps } from "../components/TimelineLanes";
+import type { Viewport } from "../timeline/geometry";
+import type { TimelineDay } from "../timeline/model";
+import { dayList, swatch } from "../timeline/palette";
+import lanesCss from "../components/TimelineLanes.css?raw";
+import stripCss from "../components/LaneStrip.css?raw";
+import { token } from "./support/css";
+import { buildDay, HOUR, stressSpec, T0, T_END } from "./support/timelineDayBuilder";
+import { at, BANNED_WORDS, timelineFixture } from "./support/timelineFixture";
+
+// The fixture (support/timelineFixture.ts): 专注 编辑器 80 min, 浏览器 70 min (30 of them 挂机), 聊天 30 min; 音乐
+// and the `extra` software only ran in the background. The day's list: 编辑器, 浏览器, 聊天, then the background.
+const PLOT_LEFT = 176;
+// 09:00–13:00 on 240px: one pixel a minute.
+const VIEW: Viewport = { start: at(9), end: at(13) };
+const WIDTH = 240;
+
+const scaleFor = (view: Viewport, width: number) => (t: number) => ((t - view.start) / (view.end - view.start)) * width;
+
+function props(overrides: Partial<TimelineLanesProps> = {}): TimelineLanesProps {
+  const view = overrides.view ?? VIEW;
+  const width = overrides.width ?? WIDTH;
+  return {
+    day: timelineFixture({ extra: 3 }),
+    view,
+    scale: scaleFor(view, width),
+    plotLeft: PLOT_LEFT,
+    width,
+    t: at(8),
+    spot: null,
+    hoverKey: null,
+    onHover: vi.fn(),
+    onSpot: vi.fn(),
+    onSeek: vi.fn(),
+    count: 2,
+    durationFormat: "decimal_hours",
+    ...overrides,
+  };
+}
+
+const rowKeys = (container: HTMLElement, tier?: string) =>
+  Array.from(container.querySelectorAll<HTMLElement>(`.tl-lanes-row${tier ? `.is-${tier}` : ""}`)).map((row) => row.dataset.key);
+const row = (container: HTMLElement, key: string) => container.querySelector<HTMLElement>(`.tl-lanes-row[data-key="${key}"]`)!;
+const keyButtons = () => screen.queryAllByRole("button", { expanded: false }).concat(screen.queryAllByRole("button", { expanded: true }));
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  delete document.documentElement.dataset.motion;
+  delete document.documentElement.dataset.theme;
+});
+
+describe("which software get a row", () => {
+  it("collapsed: the top software of the 视窗, then 「展开其他窗口」 and 「展开后台」 one under the other", async () => {
+    const user = userEvent.setup();
+    const day = timelineFixture({ extra: 3 });
+    const background = dayList(day).filter((entry) => entry.group === "background").map((entry) => entry.key);
+    expect(background).toHaveLength(4);
+    const { container } = render(<TimelineLanes {...props({ day })} />);
+    expect(rowKeys(container)).toEqual(["app:editor", "app:browser"]);
+    expect(rowKeys(container, "top")).toEqual(["app:editor", "app:browser"]);
+    // The background key waits until the other 窗口 are open.
+    expect(keyButtons().map((button) => button.textContent)).toEqual(["展开其他窗口 1 个"]);
+
+    await user.click(screen.getByRole("button", { name: "展开其他窗口 1 个" }));
+    expect(rowKeys(container, "window")).toEqual(["app:chat"]);
+    expect(screen.getByRole("button", { name: "收起" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "展开后台 4 个" })).toHaveAttribute("aria-expanded", "false");
+
+    await user.click(screen.getByRole("button", { name: "展开后台 4 个" }));
+    expect(rowKeys(container, "background")).toEqual(background);
+    expect(screen.getByRole("button", { name: "收起后台" })).toHaveAttribute("aria-expanded", "true");
+    expect(rowKeys(container)).toHaveLength(7);
+
+    await user.click(screen.getByRole("button", { name: "收起后台" }));
+    expect(rowKeys(container)).toEqual(["app:editor", "app:browser", "app:chat"]);
+    await user.click(screen.getByRole("button", { name: "收起" }));
+    expect(rowKeys(container)).toEqual(["app:editor", "app:browser"]);
+  });
+
+  it("lists the rows in the day's list order, not by the 视窗's 专注", () => {
+    // 10:00–11:20: 浏览器 60 min of 专注, 编辑器 20 min. The ledger puts 浏览器 first; the rainbow runs down the day.
+    const view = { start: at(10), end: at(11, 20) };
+    const day = timelineFixture();
+    expect(laneKeys(day, view, at(8), null, 2)).toEqual(["app:browser", "app:editor"]);
+    const { container } = render(<TimelineLanes {...props({ day, view })} />);
+    expect(rowKeys(container)).toEqual(["app:editor", "app:browser"]);
+    expect(dayList(day).map((entry) => entry.key).slice(0, 2)).toEqual(["app:editor", "app:browser"]);
+  });
+
+  it("swaps in the spotlit software and the one with the 专注 under the playhead", () => {
+    const day = timelineFixture();
+    expect(laneKeys(day, VIEW, at(8), null, 1)).toEqual(["app:editor"]);
+    expect(laneKeys(day, VIEW, at(8), "app:chat", 1)).toEqual(["app:chat"]);
+    // 10:15 is 浏览器's 专注.
+    expect(laneKeys(day, VIEW, at(10, 15), null, 1)).toEqual(["app:browser"]);
+    // A playhead outside the 视窗 swaps nothing in.
+    expect(laneKeys(day, { start: at(11), end: at(11, 30) }, at(10, 15), null, 1)).toEqual(["app:editor"]);
+  });
+
+  it("counts the rest in the 视窗 only, and colours every row from its place in the day's list", () => {
+    // 12:00–12:30: 聊天 has the 专注, 编辑器 and 浏览器 only a 窗口.
+    const day = timelineFixture({ extra: 1 });
+    const { container } = render(<TimelineLanes {...props({ day, view: { start: at(12), end: at(12, 30) }, count: 1 })} />);
+    expect(rowKeys(container)).toEqual(["app:chat"]);
+    expect(screen.getByRole("button", { name: "展开其他窗口 2 个" })).toBeInTheDocument();
+    expect(row(container, "app:chat").style.getPropertyValue("--tl-lane-c")).toBe("var(--tl-sw-2)");
+  });
+
+  it("offers the background straight away when nothing else had a 窗口", async () => {
+    const user = userEvent.setup();
+    const day = timelineFixture({ extra: 1 });
+    const { container } = render(<TimelineLanes {...props({ day, count: 3 })} />);
+    expect(keyButtons().map((button) => button.textContent)).toEqual(["展开后台 2 个"]);
+    await user.click(screen.getByRole("button", { name: "展开后台 2 个" }));
+    expect(rowKeys(container, "background")).toEqual(dayList(day).slice(3).map((entry) => entry.key));
+    expect(rowKeys(container, "background").sort()).toEqual(["app:extra00", "app:music"]);
+  });
+
+  it("before per-segment collection, the rest is one group: 「展开其他 N 个」", () => {
+    const day = timelineFixture({ status: "before_collection", extra: 2 });
+    render(<TimelineLanes {...props({ day })} />);
+    expect(keyButtons().map((button) => button.textContent)).toEqual([`展开其他 ${dayList(day).length - 2} 个`]);
+  });
+
+  it("never shows a word the page does not use", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<TimelineLanes {...props()} />);
+    await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    await user.click(screen.getByRole("button", { name: /展开后台/ }));
+    for (const word of BANNED_WORDS) expect(container.textContent).not.toContain(word);
+  });
+});
+
+describe("a row", () => {
+  it("draws a background-only software with level 1 alone, in the smallest row", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<TimelineLanes {...props()} />);
+    await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    await user.click(screen.getByRole("button", { name: /展开后台/ }));
+    const music = row(container, "app:music");
+    expect(music.style.height).toBe("16px");
+    expect(music.querySelectorAll(".tl-strip-run")).toHaveLength(1);
+    expect(music.querySelectorAll(".tl-strip-idle, .tl-strip-active, pattern")).toHaveLength(0);
+    // The tiers: 24px on top, 20px for the other 窗口.
+    expect(row(container, "app:editor").style.height).toBe("24px");
+    expect(row(container, "app:chat").style.height).toBe("20px");
+  });
+
+  it("gives every row's twill an id of its own", () => {
+    const { container } = render(<TimelineLanes {...props({ count: 3 })} />);
+    const ids = Array.from(container.querySelectorAll("pattern")).map((pattern) => pattern.id);
+    // 编辑器 has no 挂机 in the fixture; 浏览器 has.
+    expect(ids).toHaveLength(1);
+    expect(row(container, "app:browser").querySelector(".tl-strip-idle")?.getAttribute("fill")).toBe(`url(#${ids[0]})`);
+  });
+
+  it("draws nothing that needs x until the plot is measured", () => {
+    const { container } = render(<TimelineLanes {...props({ width: 0 })} />);
+    expect(rowKeys(container)).toEqual(["app:editor", "app:browser"]);
+    expect(container.querySelectorAll("svg.tl-strip")).toHaveLength(0);
+  });
+
+  it("takes the theme from the theme blocks' tokens, not from a class the script sets", () => {
+    document.documentElement.dataset.theme = "light";
+    const { container } = render(<TimelineLanes {...props()} />);
+    expect(container.querySelector("svg.tl-strip")?.getAttribute("class")).not.toMatch(/is-(light|dark)/);
+    expect(container.querySelector(".tl-lanes")?.className).not.toMatch(/is-(light|dark)/);
+    for (const css of [lanesCss, stripCss]) expect(css).not.toMatch(/\.is-(light|dark)/);
+    const names = ["--tl-strip-run", "--tl-strip-run-hot", "--tl-strip-hatch", "--tl-strip-frame", "--tl-strip-frame-hot", "--tl-strip-lift", "--tl-lanes-card"];
+    for (const name of names) {
+      const [light, dark] = [token("light", name), token("dark", name)];
+      expect(light, name).toBeTruthy();
+      expect(dark, name).toBeTruthy();
+      expect(light, name).not.toBe(dark);
+    }
+  });
+
+  it("lights the hovered or spotlit row and steps the others back", () => {
+    const { container, rerender } = render(<TimelineLanes {...props({ hoverKey: "app:editor" })} />);
+    expect(row(container, "app:editor")).toHaveClass("is-hot");
+    expect(row(container, "app:browser")).toHaveClass("is-quiet");
+    expect(row(container, "app:browser")).not.toHaveClass("is-dim");
+
+    rerender(<TimelineLanes {...props({ hoverKey: "app:editor", spot: "app:browser" })} />);
+    expect(row(container, "app:browser")).toHaveClass("is-hot", "is-spot");
+    expect(row(container, "app:browser").querySelector("svg.tl-strip")).toHaveClass("is-hot");
+    expect(row(container, "app:editor")).toHaveClass("is-dim", "is-hot");
+    expect(screen.getByRole("button", { name: /浏览器/ })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("toggles the spotlight from its label and seeks from its plot", () => {
+    const onSpot = vi.fn();
+    const onSeek = vi.fn();
+    const { container } = render(<TimelineLanes {...props({ onSpot, onSeek })} />);
+    fireEvent.click(screen.getByRole("button", { name: /编辑器/ }));
+    expect(onSpot).toHaveBeenCalledWith("app:editor");
+    // 60px into the plot: 10:00.
+    fireEvent.pointerDown(row(container, "app:editor").querySelector(".tl-lanes-strip")!, { button: 0, clientX: PLOT_LEFT + 60 });
+    expect(onSeek).toHaveBeenCalledWith(at(10));
+  });
+});
+
+describe("the readout of the block under the pointer", () => {
+  it("names the time range, the level and how long", () => {
+    const onHover = vi.fn();
+    const { container } = render(<TimelineLanes {...props({ onHover })} />);
+    // 浏览器's 挂机, 10:30–11:00, sits at 90–120px.
+    fireEvent.pointerMove(row(container, "app:browser").querySelector(".tl-lanes-strip")!, { clientX: PLOT_LEFT + 100 });
+    expect(onHover).toHaveBeenLastCalledWith("app:browser");
+    const tip = container.querySelector(".tl-lanes-tip")!;
+    expect(tip).toHaveClass("is-on");
+    expect(tip.textContent).toBe("10:30–11:00挂机 30分钟");
+    expect(tip).toHaveAttribute("aria-hidden", "true");
+
+    // 活跃 10:00–10:30 next to it; then 编辑器's first 专注, cut by the 视窗 at 09:00.
+    fireEvent.pointerMove(row(container, "app:browser").querySelector(".tl-lanes-strip")!, { clientX: PLOT_LEFT + 70 });
+    expect(container.querySelector(".tl-lanes-tip")!.textContent).toBe("10:00–10:30活跃 30分钟");
+    fireEvent.pointerMove(row(container, "app:editor").querySelector(".tl-lanes-strip")!, { clientX: PLOT_LEFT + 2 });
+    expect(container.querySelector(".tl-lanes-tip")!.textContent).toBe("09:00–10:00活跃 1小时");
+  });
+
+  it("calls a background stretch 后台 and reads to the second in a close 视窗", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<TimelineLanes {...props({ count: 1, view: { start: at(11), end: at(11, 2) } })} />);
+    await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    await user.click(screen.getByRole("button", { name: /展开后台/ }));
+    // 11:00–11:02 on 240px: 聊天 runs in the background all along.
+    fireEvent.pointerMove(row(container, "app:chat").querySelector(".tl-lanes-strip")!, { clientX: PLOT_LEFT + 10 });
+    expect(container.querySelector(".tl-lanes-tip")!.textContent).toBe("11:00:00–11:02:00后台 2分钟");
+  });
+
+  it("goes away when the pointer leaves the rows", () => {
+    const onHover = vi.fn();
+    const { container, rerender } = render(<TimelineLanes {...props({ onHover })} />);
+    fireEvent.pointerMove(row(container, "app:browser").querySelector(".tl-lanes-strip")!, { clientX: PLOT_LEFT + 100 });
+    // The page takes the hover up.
+    rerender(<TimelineLanes {...props({ onHover, hoverKey: "app:browser" })} />);
+    fireEvent.pointerLeave(container.querySelector(".tl-lanes")!);
+    expect(container.querySelector(".tl-lanes-tip")).not.toHaveClass("is-on");
+    expect(onHover).toHaveBeenLastCalledWith(null);
+  });
+});
+
+describe("the expand keys", () => {
+  it("are real buttons a keyboard reaches and presses", async () => {
+    const user = userEvent.setup();
+    const { container } = render(<TimelineLanes {...props()} />);
+    // Tab: the two labels, then the key.
+    await user.tab();
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "展开其他窗口 1 个" })).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(rowKeys(container, "window")).toEqual(["app:chat"]);
+    expect(screen.getByRole("button", { name: "收起" })).toHaveFocus();
+    // On to the second key, past 聊天's label.
+    await user.tab();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "展开后台 4 个" })).toHaveFocus();
+    await user.keyboard(" ");
+    expect(rowKeys(container, "background")).toHaveLength(4);
+    await user.keyboard(" ");
+    expect(rowKeys(container, "background")).toHaveLength(0);
+  });
+
+  it("keeps the list open across 视窗 changes for the visit, and opens closed on a new visit", async () => {
+    const user = userEvent.setup();
+    const { container, rerender, unmount } = render(<TimelineLanes {...props()} />);
+    await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    const view = { start: at(9), end: at(12, 45) };
+    rerender(<TimelineLanes {...props({ view })} />);
+    expect(rowKeys(container, "window")).toEqual(["app:chat"]);
+    unmount();
+    const again = render(<TimelineLanes {...props()} />);
+    expect(rowKeys(again.container, "window")).toEqual([]);
+  });
+});
+
+describe("motion", () => {
+  interface Call {
+    node: Element;
+    keyframes: Keyframe[];
+    options: KeyframeAnimationOptions;
+  }
+  let calls: Call[];
+
+  beforeEach(() => {
+    calls = [];
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value: function animate(this: Element, keyframes: Keyframe[], options: KeyframeAnimationOptions) {
+        calls.push({ node: this, keyframes, options });
+        return { finished: Promise.resolve(), cancel: vi.fn() } as unknown as Animation;
+      },
+    });
+  });
+  afterEach(() => {
+    delete (Element.prototype as { animate?: unknown }).animate;
+  });
+
+  it("cascades the new rows in with a short stagger", async () => {
+    const user = userEvent.setup();
+    render(<TimelineLanes {...props()} />);
+    await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    calls = [];
+    await user.click(screen.getByRole("button", { name: /展开后台/ }));
+    const rows = calls.filter((call) => call.node.matches(".tl-lanes-row"));
+    expect(rows).toHaveLength(4);
+    expect(rows.map((call) => call.options.delay)).toEqual([0, 26, 52, 78]);
+    for (const call of rows) {
+      expect(call.keyframes).toEqual([
+        { opacity: 0, transform: "translateY(-5px)" },
+        { opacity: 1, transform: "none" },
+      ]);
+      expect(call.options.duration).toBe(200);
+    }
+  });
+
+  it("scales the durations by 动画速度", async () => {
+    const user = userEvent.setup();
+    document.documentElement.dataset.speed = "slow";
+    try {
+      render(<TimelineLanes {...props()} />);
+      await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+      const first = calls.find((call) => call.node.matches(".tl-lanes-row"))!;
+      expect(first.options.duration).toBe(300);
+    } finally {
+      delete document.documentElement.dataset.speed;
+    }
+  });
+
+  it("closes quicker: the rows fade, then leave the list", async () => {
+    const user = userEvent.setup();
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(20);
+    const { container } = render(<TimelineLanes {...props()} />);
+    await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    calls = [];
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "收起" }));
+      await Promise.resolve();
+    });
+    const fades = calls.filter((call) => call.keyframes[0]?.opacity === 1 && call.keyframes[1]?.opacity === 0);
+    expect(fades.length).toBeGreaterThan(0);
+    for (const call of fades) expect(call.options.duration).toBeLessThan(170);
+    expect(rowKeys(container, "window")).toEqual([]);
+    height.mockRestore();
+  });
+
+  it("lets go of the panels below when the lanes go away in the middle of closing", async () => {
+    const made: { node: Element; cancel: ReturnType<typeof vi.fn> }[] = [];
+    Object.defineProperty(Element.prototype, "animate", {
+      configurable: true,
+      value: function animate(this: Element) {
+        const animation = { node: this, finished: new Promise(() => {}), cancel: vi.fn() };
+        made.push(animation);
+        return animation as unknown as Animation;
+      },
+    });
+    const height = vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(20);
+    const setTimer = vi.spyOn(window, "setTimeout");
+    const clearTimer = vi.spyOn(window, "clearTimeout");
+    const { unmount } = render(
+      <main>
+        <section className="panel">
+          <TimelineLanes {...props()} />
+        </section>
+        <section className="panel" data-testid="below" />
+      </main>,
+    );
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    });
+    made.length = 0;
+    setTimer.mockClear();
+    act(() => {
+      fireEvent.click(screen.getByRole("button", { name: "收起" }));
+    });
+    const held = made.filter((animation) => animation.node.matches('[data-testid="below"]'));
+    expect(held).toHaveLength(1);
+    const fallback = setTimer.mock.results.find((result, index) => Number(setTimer.mock.calls[index][1]) >= 400)?.value;
+    expect(fallback).toBeDefined();
+    unmount();
+    for (const animation of made) expect(animation.cancel).toHaveBeenCalled();
+    expect(clearTimer).toHaveBeenCalledWith(fallback);
+    height.mockRestore();
+  });
+
+  it("with 减少动画 the new rows only dissolve", async () => {
+    const user = userEvent.setup();
+    document.documentElement.dataset.motion = "reduced";
+    render(<TimelineLanes {...props()} />);
+    await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      expect(call.keyframes).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+      expect(call.options.delay ?? 0).toBe(0);
+    }
+  });
+});
+
+describe("the legend for the 「?」", () => {
+  it("shows a live sample of 运行, 挂机 and 活跃 in the day's first colour", () => {
+    document.documentElement.dataset.theme = "light";
+    const { container } = render(<LaneLegend day={timelineFixture()} />);
+    const rows = Array.from(container.querySelectorAll(".tl-lanes-legend-row"));
+    expect(rows.map((item) => item.textContent)).toEqual(["运行", "挂机", "活跃"]);
+    expect(rows[0].querySelectorAll(".tl-strip-idle, .tl-strip-active")).toHaveLength(0);
+    expect(rows[1].querySelector(".tl-strip-idle")).not.toBeNull();
+    expect(rows[2].querySelector(".tl-strip-active")).not.toBeNull();
+    const svg = rows[0].querySelector<SVGSVGElement>("svg.tl-strip")!;
+    const day = timelineFixture();
+    // The light theme's swatch (jsdom writes the hue without its trailing .0).
+    const lightness = (colour: string | null) => colour?.match(/^oklch\(([\d.]+) /)?.[1];
+    expect(lightness(svg.style.color)).toBe(lightness(swatch(day, dayList(day)[0].key, "light")));
+    expect(lightness(svg.style.color)).not.toBe(lightness(swatch(day, dayList(day)[0].key, "dark")));
+  });
+});
+
+describe("a busy day", () => {
+  /** The ?stress day with ten more background software: 38 software, 5000 segments. */
+  function busyDay(): TimelineDay {
+    const spec = stressSpec(5000);
+    for (let index = 0; index < 10; index += 1) {
+      const start = T0 + index * HOUR;
+      spec.running!.push({ key: `app:x${index}`, run: [[start, Math.min(T_END, start + 6 * HOUR)]] });
+    }
+    return buildDay(spec);
+  }
+
+  it("re-renders only what a view change or a hover touches", async () => {
+    const user = userEvent.setup();
+    const day = busyDay();
+    const whole = { start: day.dayStart, end: day.dayEnd };
+    const durations: { phase: string; ms: number }[] = [];
+    let phase = "mount";
+    const onRender: ProfilerOnRenderCallback = (_id, _kind, actual) => durations.push({ phase, ms: actual });
+    const base = { day, width: 1000, count: 5, t: day.dayStart + 10 * HOUR };
+    const view16h = { start: day.dayStart + 4 * HOUR, end: day.dayStart + 20 * HOUR };
+    const panned = { start: day.dayStart + 4.5 * HOUR, end: day.dayStart + 20.5 * HOUR };
+    const tree = (overrides: Partial<TimelineLanesProps>) => (
+      <Profiler id="lanes" onRender={onRender}>
+        <TimelineLanes {...props({ ...base, view: whole, ...overrides })} />
+      </Profiler>
+    );
+    const { container, rerender } = render(tree({}));
+    await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    await user.click(screen.getByRole("button", { name: /展开后台/ }));
+    expect(rowKeys(container).length).toBeGreaterThanOrEqual(35);
+
+    // Warm the per-day caches (levelsOf) the way the page's first view does.
+    rerender(tree({ view: view16h }));
+    const total = (name: string) => durations.filter((entry) => entry.phase === name).reduce((sum, entry) => sum + entry.ms, 0);
+    phase = "pan";
+    const started = performance.now();
+    rerender(tree({ view: panned }));
+    const wall = performance.now() - started;
+    phase = "hover";
+    rerender(tree({ view: panned, hoverKey: dayList(day)[0].key }));
+    phase = "hover-move";
+    rerender(tree({ view: panned, hoverKey: dayList(day)[1].key }));
+
+    const pan = total("pan");
+    const hover = total("hover-move");
+    console.info(
+      `[lanes] ${rowKeys(container).length} rows, ${day.segments.length} segments: view change ${pan.toFixed(1)} ms render (${wall.toFixed(1)} ms wall), hover move ${hover.toFixed(1)} ms`,
+    );
+    // jsdom is several times slower than WebView2; these bounds only catch a render that works the whole day out.
+    expect(rowKeys(container).length).toBeGreaterThanOrEqual(35);
+    expect(pan).toBeLessThan(120);
+    expect(hover).toBeLessThan(pan);
+  });
+
+  it("keeps every row's strip for a hover: only the rows whose heat changes draw again", async () => {
+    const user = userEvent.setup();
+    const day = busyDay();
+    const view = { start: day.dayStart + 9 * HOUR, end: day.dayStart + 15 * HOUR };
+    const { container, rerender } = render(<TimelineLanes {...props({ day, view, width: 1000, count: 5 })} />);
+    await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
+    await user.click(screen.getByRole("button", { name: /展开后台/ }));
+    const before = Array.from(container.querySelectorAll("svg.tl-strip path")).map((path) => path);
+    const key = dayList(day)[2].key;
+    rerender(<TimelineLanes {...props({ day, view, width: 1000, count: 5, hoverKey: key })} />);
+    const after = Array.from(container.querySelectorAll("svg.tl-strip path"));
+    // The same nodes: nothing was re-created.
+    expect(after).toHaveLength(before.length);
+    expect(after.every((path, index) => path === before[index])).toBe(true);
+  });
+});

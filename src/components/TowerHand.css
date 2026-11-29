@@ -1,0 +1,22 @@
+/* The tower-clock hand (TowerHand.tsx): sheet metal, bright steel in the dark theme, blued steel in the light one.
+   The page's color-scheme picks the side of each light-dark() pair, so no theme selector is needed. */
+
+.tl-hand {
+  --tl-hand-a: light-dark(#4a556e, #ffffff);
+  --tl-hand-b: light-dark(#1c2233, #e3e7f0);
+  --tl-hand-c: light-dark(#0b0e17, #9aa3b8);
+  display: block;
+  overflow: visible;
+}
+
+.tl-hand-stop-a {
+  stop-color: var(--tl-hand-a);
+}
+
+.tl-hand-stop-b {
+  stop-color: var(--tl-hand-b);
+}
+
+.tl-hand-stop-c {
+  stop-color: var(--tl-hand-c);
+}

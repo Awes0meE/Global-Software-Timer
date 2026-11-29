@@ -1,0 +1,326 @@
+/* 时间轴's e-ink screen (TimelineHero.tsx): the 回放 key and the day's four figures. Flat colour and light, no gloss
+   or bevel. Theme differences ride on the page's color-scheme through light-dark(), never a theme selector. */
+
+.tl-hero {
+  padding: var(--screen-inset);
+}
+
+.lcd.tl-hero-screen {
+  /* The key's slot: a ring as tall as the slot, the word beside it. */
+  --tl-key-w: 160px;
+  --tl-key-h: 96px;
+  /* The figures: one big, three a step smaller (pixel digits; see the resolution blocks below). */
+  --tl-hero-lead: 60px;
+  --tl-hero-figure: 48px;
+  /* A software without a palette colour yet: the screen's own ink, quieter. */
+  --tl-hero-neutral: color-mix(in srgb, var(--eink-ink) 40%, transparent);
+  grid-template-columns: auto minmax(0, 1.3fr) repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 0;
+  height: 136px;
+  min-height: 0;
+  padding: 0 8px 0 22px;
+}
+
+/* ---------- The 回放 key ---------- */
+
+.tl-key {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: var(--tl-key-w);
+  height: var(--tl-key-h);
+  margin: 0 26px 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--eink-ink);
+  font: inherit;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform calc(110ms * var(--motion-scale)) cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+.tl-key[aria-disabled="true"] {
+  cursor: default;
+}
+
+.tl-key:not([aria-disabled="true"]):active {
+  transform: scale(0.96);
+}
+
+/* Two rings, as the mock: the global --focus ring on the key's edge and the accent outline 6px out. */
+.tl-key:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 6px;
+}
+
+.tl-key-word {
+  position: relative;
+  flex: none;
+  font-size: 24px;
+  font-weight: 400;
+  line-height: 24px;
+}
+
+.tl-key-dial {
+  position: relative;
+  flex: none;
+  width: var(--tl-key-h);
+  height: var(--tl-key-h);
+}
+
+.tl-key-ring,
+.tl-key-ring > svg,
+.tl-key-tower,
+.tl-key-tower-hand,
+.tl-key-tower-hand > svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* The play glyph on the bare screen, a hair right of centre so the triangle looks centred. */
+.tl-key-glyph {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  display: block;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -9.5px;
+  filter: drop-shadow(0 0 2px light-dark(rgb(255 255 255 / 0.7), rgb(0 0 0 / 0.5)));
+  transition: transform calc(260ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-key:not([aria-disabled="true"]):hover .tl-key-glyph {
+  transform: translateX(1px);
+}
+
+/* The day's 专注 as a thin ring of arcs. */
+.tl-key-arc,
+.tl-key-arc-glow {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 5;
+}
+
+.tl-key-arc.is-idle {
+  stroke-opacity: 0.45;
+}
+
+/* The hours nothing was recorded: no arc, only a dotted orbit. */
+.tl-key-orbit {
+  fill: none;
+  stroke: color-mix(in srgb, var(--eink-ink) 26%, transparent);
+  stroke-width: 1.5;
+  stroke-dasharray: 1.5 4.5;
+}
+
+/* The light behind the ring: the same arcs once more, wider and blurred. Only its opacity ever changes. The arcs
+   are a little thinner on light paper (60% in the light theme, full in the dark one), so one opacity serves both. */
+.tl-key-glow {
+  opacity: 0.58;
+  filter: blur(7px);
+  transition: opacity calc(420ms * var(--motion-scale)) cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+.tl-key:not([aria-disabled="true"]):hover .tl-key-glow {
+  opacity: 1;
+}
+
+.tl-key-arc-glow {
+  stroke: color-mix(in srgb, var(--c) 60%, light-dark(transparent, var(--c)));
+  stroke-width: 11;
+}
+
+.tl-key-arc-glow.is-idle {
+  stroke-opacity: 0.3;
+}
+
+/* The tower-clock hand rests at 此刻; under the pointer it goes once round the day and is back where it was, so
+   leaving the key needs no way back. The shadow is cast by the wrapper, which never turns. */
+.tl-key-tower {
+  filter: drop-shadow(0 1px 1.1px light-dark(rgb(20 24 40 / 0.28), rgb(0 0 0 / 0.55)));
+}
+
+.tl-key-tower-hand {
+  transform: rotate(var(--now));
+}
+
+.tl-key:not([aria-disabled="true"]):hover .tl-key-tower-hand {
+  transform: rotate(calc(var(--now) + 360deg));
+  transition: transform calc(1500ms * var(--motion-scale)) cubic-bezier(0.65, 0, 0.35, 1);
+}
+
+/* 减少动画: nothing turns or moves; the light still answers the pointer, as a short dissolve. */
+@media (prefers-reduced-motion: reduce) {
+  .tl-key:not([aria-disabled="true"]):active,
+  .tl-key:not([aria-disabled="true"]):hover .tl-key-glyph {
+    transform: none;
+  }
+
+  .tl-key:not([aria-disabled="true"]):hover .tl-key-tower-hand {
+    transform: rotate(var(--now));
+    transition: none;
+  }
+
+  .tl-key .tl-key-glow {
+    transition-duration: calc(120ms * var(--motion-scale));
+  }
+}
+
+:root[data-motion="reduced"] .tl-key:not([aria-disabled="true"]):active,
+:root[data-motion="reduced"] .tl-key:not([aria-disabled="true"]):hover .tl-key-glyph {
+  transform: none;
+}
+
+:root[data-motion="reduced"] .tl-key:not([aria-disabled="true"]):hover .tl-key-tower-hand {
+  transform: rotate(var(--now));
+  transition: none;
+}
+
+:root[data-motion="reduced"] .tl-key .tl-key-glow {
+  transition-duration: calc(120ms * var(--motion-scale));
+}
+
+/* ---------- The figures ---------- */
+
+.tl-hero-reading {
+  display: grid;
+  align-content: center;
+  gap: 8px;
+  min-width: 0;
+  height: calc(100% - 34px);
+  padding: 0 16px 0 28px;
+  border-left: 2px dotted color-mix(in srgb, var(--eink-ink) 22%, transparent);
+  white-space: nowrap;
+}
+
+.tl-hero-label {
+  color: var(--eink-dim);
+  font-size: 12px;
+  line-height: 12px;
+}
+
+/* The line is as tall as the big figure, so every figure stands on the same baseline. */
+.tl-hero-value {
+  font-size: var(--tl-hero-lead);
+  line-height: var(--tl-hero-lead);
+}
+
+.tl-hero-value > span + span {
+  margin-left: 8px;
+}
+
+.tl-hero-value b {
+  color: var(--eink-ink);
+  font-size: var(--tl-hero-figure);
+  font-weight: 400;
+  line-height: 1;
+}
+
+.tl-hero-value small {
+  margin-left: 6px;
+  color: var(--eink-dim);
+  font-size: var(--type-lcd-unit);
+  line-height: 1;
+}
+
+.tl-hero-reading.is-lead b {
+  font-size: var(--tl-hero-lead);
+}
+
+.tl-hero-reading.is-lead small {
+  color: var(--eink-ink);
+}
+
+/* Under the lead figure: whose stretch it was and when. The other figures keep the empty line. */
+.tl-hero-note {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 16px;
+  margin-top: -2px;
+  color: var(--eink-dim);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.tl-hero-note .software-icon-sm {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}
+
+.tl-hero-note .default-mark {
+  font-size: 11px;
+}
+
+.tl-hero-name {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--eink-ink);
+  text-overflow: ellipsis;
+}
+
+.tl-hero-range {
+  flex: none;
+}
+
+/* ---------- A short window (down to 1180×760) ---------- */
+
+@media (max-height: 820px) {
+  .lcd.tl-hero-screen {
+    --tl-key-w: 140px;
+    --tl-key-h: 80px;
+    --tl-hero-lead: 48px;
+    --tl-hero-figure: 36px;
+    height: 108px;
+    padding-left: 18px;
+  }
+
+  .tl-key {
+    gap: 10px;
+    margin-right: 20px;
+  }
+
+  .tl-hero-reading {
+    gap: 5px;
+    height: calc(100% - 22px);
+    padding: 0 12px 0 20px;
+  }
+}
+
+/* The pixel digits on whole physical pixels: size × dppx / 12 a whole number at 125% and 150%. */
+@media (resolution: 1.25dppx) {
+  .lcd.tl-hero-screen {
+    --tl-hero-lead: 57.6px;
+  }
+}
+
+@media (resolution: 1.5dppx) {
+  .lcd.tl-hero-screen {
+    --tl-hero-lead: 64px;
+  }
+}
+
+@media (max-height: 820px) and (resolution: 1.25dppx) {
+  .lcd.tl-hero-screen {
+    --tl-hero-lead: 48px;
+    --tl-hero-figure: 38.4px;
+  }
+}
+
+@media (max-height: 820px) and (resolution: 1.5dppx) {
+  .lcd.tl-hero-screen {
+    --tl-hero-lead: 48px;
+    --tl-hero-figure: 32px;
+  }
+}

@@ -8,7 +8,9 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mockInvoke }));
 
 import { TimelinePage } from "../components/TimelinePage";
 import { clearPageReads } from "../pageReads";
-import { initialPlayhead, parseTimeline } from "../timeline/model";
+import { autoFit } from "../timeline/dayShape";
+import { initialPlayhead, parseTimeline, windowRangeLabel } from "../timeline/model";
+import { paletteProperties } from "../timeline/palette";
 
 // The preview's synthetic days (not real usage records), read at a fixed instant.
 const NOW = new Date(2026, 10, 28, 22, 1, 30);
@@ -46,13 +48,17 @@ const checkedZoom = () =>
     .filter((radio) => radio.getAttribute("aria-checked") === "true")
     .map((radio) => radio.textContent);
 const playheadSeconds = () => Number(screen.getByRole("slider", { name: "全天轨迹" }).getAttribute("aria-valuenow"));
+const ledgerRange = () => document.querySelector(".tl-ledger .panel-count")?.textContent;
+const autoRange = (date: string) => {
+  const day = parseTimeline(synthetic({ date, includeHidden: false }));
+  const { view } = autoFit(day);
+  return windowRangeLabel(day, view.start, view.end);
+};
 const pressedRows = () =>
   within(screen.getByRole("table")).queryAllByRole("button", { pressed: true }).map((button) => button.textContent);
 
 beforeEach(() => {
   vi.useFakeTimers({ now: NOW });
-  // jsdom has no canvas: getContext answers null, as it does without the canvas package.
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   clearPageReads();
   reads = [];
   answer = async (read) => synthetic(read);
@@ -72,24 +78,97 @@ afterEach(() => {
 });
 
 describe("TimelinePage", () => {
-  it("reads today and opens on 24小时 with the playhead at 此刻", async () => {
+  it("reads today and opens on 自动 with the playhead at 此刻", async () => {
     const { slot } = renderPage();
     expect(screen.getByRole("status")).toHaveTextContent("正在读取时间轴…");
     await flush();
 
     expect(reads).toEqual([{ date: TODAY, includeHidden: false }]);
-    expect(document.getElementById("timeline-content")).toContainElement(screen.getByRole("heading", { name: "全天轨迹" }));
-    expect(screen.getByRole("heading", { name: "视窗台账" })).toBeInTheDocument();
-    // The zoom selector sits in the header slot, 24小时 / 6小时 / 1小时 / 10分钟.
+    const main = document.getElementById("timeline-content")!;
+    // The hero on top, then 全天轨迹, then 视窗台账.
+    const panels = Array.from(main.children).map((node) => node.getAttribute("aria-label") ?? node.querySelector("h2")?.textContent);
+    expect(panels).toEqual(["当日概况", "全天轨迹", "视窗台账"]);
+    // The hero's 回放 key waits for the replay page.
+    expect(screen.getByRole("button", { name: "回放" })).toHaveAttribute("aria-disabled", "true");
+    // The zoom selector sits in the header slot, 自动 first.
     const selector = within(slot).getByRole("radiogroup", { name: "缩放" });
     expect(within(selector).getAllByRole("radio").map((radio) => radio.textContent)).toEqual([
+      "自动",
       "24小时",
       "6小时",
       "1小时",
       "10分钟",
     ]);
-    expect(checkedZoom()).toEqual(["24小时"]);
+    expect(checkedZoom()).toEqual(["自动"]);
+    expect(ledgerRange()).toBe(autoRange(TODAY));
     expect(playheadSeconds()).toBe(22 * 3600 + 60 + 30);
+  });
+
+  it("sets the day palette on its root for the painted theme, following it live", async () => {
+    document.documentElement.dataset.theme = "dark";
+    renderPage();
+    await flush();
+    const main = document.getElementById("timeline-content")!;
+    const day = parseTimeline(synthetic({ date: TODAY, includeHidden: false }));
+    const { dark, light } = paletteProperties(day);
+    const first = Object.keys(dark)[0];
+    expect(first).toBe("--tl-sw-0");
+    expect(Object.keys(dark).every((name) => main.style.getPropertyValue(name) === dark[name])).toBe(true);
+
+    await act(async () => {
+      document.documentElement.dataset.theme = "light";
+      await Promise.resolve();
+    });
+    expect(main.style.getPropertyValue(first)).toBe(light[first]);
+    delete document.documentElement.dataset.theme;
+  });
+
+  it("goes back to 自动 from a preset, and leaves it when the 视窗 is moved by hand", async () => {
+    renderPage();
+    await flush();
+    fireEvent.click(zoom("24小时"));
+    expect(checkedZoom()).toEqual(["24小时"]);
+    fireEvent.click(zoom("自动"));
+    expect(checkedZoom()).toEqual(["自动"]);
+    // + halves the span around the playhead: the user's own 视窗, no key lit.
+    fireEvent.keyDown(screen.getByRole("slider", { name: "全天轨迹" }), { key: "+" });
+    expect(checkedZoom()).toEqual([]);
+  });
+
+  it("shows the whole day from 自动's edge mark", async () => {
+    renderPage();
+    await flush();
+    const [chip] = screen.getAllByRole("button", { name: "显示全天" });
+    fireEvent.click(chip);
+    expect(checkedZoom()).toEqual(["24小时"]);
+    await flush(20);
+    expect(ledgerRange()).toBe("00:00 – 24:00");
+    expect(screen.queryAllByRole("button", { name: "显示全天" })).toHaveLength(0);
+  });
+
+  it("shares the hovered software between the ledger and the lanes", async () => {
+    renderPage();
+    await flush();
+    const row = within(screen.getByRole("table")).getAllByRole("button")[0].closest("tr")!;
+    fireEvent.pointerEnter(row);
+    expect(row).toHaveClass("is-hover");
+    expect(document.querySelectorAll(".tl-lanes .is-hot")).toHaveLength(1);
+    fireEvent.pointerLeave(row);
+    expect(row).not.toHaveClass("is-hover");
+    expect(document.querySelectorAll(".tl-lanes .is-hot")).toHaveLength(0);
+  });
+
+  it("toggles the spotlight from a lane's label, as from a ledger row", async () => {
+    renderPage();
+    await flush();
+    const name = within(screen.getByRole("table")).getAllByRole("button")[0].textContent!;
+    const label = Array.from(document.querySelectorAll<HTMLButtonElement>(".tl-lanes-label")).find((node) =>
+      node.textContent?.includes(name),
+    )!;
+    fireEvent.click(label);
+    expect(pressedRows()).toEqual([name]);
+    fireEvent.click(label);
+    expect(pressedRows()).toEqual([]);
   });
 
   it("zooms from the header and highlights no preset for another span", async () => {
@@ -135,13 +214,31 @@ describe("TimelinePage", () => {
     expect(pressedRows()).toEqual(spotlit);
   });
 
+  it("fits 自动 again to what a refresh of today holds, and keeps a hand-picked 视窗", async () => {
+    renderPage();
+    await flush();
+    expect(ledgerRange()).toMatch(/– 22:30$/);
+    // 此刻 passes 22:25: 自动 now ends at 23:00.
+    await flush(24 * 60_000);
+    await flush(20);
+    expect(ledgerRange()).toMatch(/– 23:00$/);
+    expect(checkedZoom()).toEqual(["自动"]);
+
+    fireEvent.keyDown(screen.getByRole("slider", { name: "全天轨迹" }), { key: "-" });
+    await flush(20);
+    const picked = ledgerRange();
+    await flush(30 * 60_000);
+    await flush(20);
+    expect(ledgerRange()).toBe(picked);
+  });
+
   it("reads a past day once", async () => {
     renderPage({ date: YESTERDAY });
     await flush(180_000);
     expect(reads).toEqual([{ date: YESTERDAY, includeHidden: false }]);
   });
 
-  it("opens another date at 24小时, at its last record, without the spotlight", async () => {
+  it("opens another date at 自动, at its last record, without the spotlight", async () => {
     const { showDate } = renderPage();
     await flush();
     fireEvent.click(within(screen.getByRole("table")).getAllByRole("button")[0]);
@@ -152,7 +249,9 @@ describe("TimelinePage", () => {
     await flush();
 
     expect(reads[reads.length - 1]).toEqual({ date: YESTERDAY, includeHidden: false });
-    expect(checkedZoom()).toEqual(["24小时"]);
+    expect(checkedZoom()).toEqual(["自动"]);
+    await flush(20);
+    expect(ledgerRange()).toBe(autoRange(YESTERDAY));
     expect(pressedRows()).toEqual([]);
     const yesterday = parseTimeline(synthetic({ date: YESTERDAY, includeHidden: false }));
     expect(playheadSeconds()).toBe(Math.round((initialPlayhead(yesterday) - yesterday.dayStart) / 1000));
@@ -182,7 +281,7 @@ describe("TimelinePage", () => {
     renderPage();
     expect(screen.queryByText("正在读取时间轴…")).not.toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
-    expect(checkedZoom()).toEqual(["24小时"]);
+    expect(checkedZoom()).toEqual(["自动"]);
   });
 
   it("dims the other day's figures until the picked day's read lands", async () => {
@@ -212,6 +311,7 @@ describe("TimelinePage", () => {
     await flush();
     expect(screen.getByRole("alert")).toHaveTextContent("无法读取时间轴");
     expect(screen.queryByRole("heading", { name: "全天轨迹" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "当日概况" })).not.toBeInTheDocument();
     expect(screen.queryByRole("table")).not.toBeInTheDocument();
   });
 
@@ -243,5 +343,52 @@ describe("TimelinePage", () => {
     renderPage({ date: YESTERDAY, onInvalidDate });
     await flush();
     expect(onInvalidDate).toHaveBeenCalledTimes(1);
+  });
+});
+
+// The ?stress day (5000 rows) with the real track, lanes and ledger: what a wheel tick costs where the user feels it,
+// close in, where the band, the lanes and the ledger all have the most to draw.
+describe("TimelinePage on the ?stress day", () => {
+  // The real clock, taken before the fake timers replace it.
+  const realNow = performance.now.bind(performance);
+  it("keeps a wheel tick at 1小时 inside a frame's budget", async () => {
+    answer = async ({ date, includeHidden }) => timelineSummary(date, includeHidden, HIDDEN, { empty: false, stress: true });
+    // jsdom lays nothing out: every box is a 1000px plot from x = 0.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
+      x: 0,
+      y: 0,
+      left: 0,
+      top: 0,
+      right: 1000,
+      bottom: 400,
+      width: 1000,
+      height: 400,
+      toJSON: () => ({}),
+    } as DOMRect);
+    renderPage();
+    await flush();
+    fireEvent.click(zoom("1小时"));
+    await flush(20);
+    const hit = document.querySelector<HTMLElement>(".tl-track-hit")!;
+    const ms = realNow;
+    const times: number[] = [];
+    const ranges = new Set<string | undefined>();
+    for (let step = 0; step < 24; step += 1) {
+      const begin = ms();
+      fireEvent.wheel(hit, { deltaY: step % 12 < 6 ? 8 : -8, clientX: 500, clientY: 100 });
+      // One frame: the page renders the new 视窗 and the ledger counts it.
+      await flush(16);
+      times.push(ms() - begin);
+      ranges.add(ledgerRange());
+    }
+    // The ticks zoomed (the range is written to the minute), and the ledger followed.
+    expect(ranges.size).toBeGreaterThan(1);
+    const sorted = times.slice(4).sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    console.log(`?stress page at 1小时: wheel tick median ${median.toFixed(1)} ms, max ${sorted[sorted.length - 1].toFixed(1)} ms (jsdom)`);
+    // About 8 ms in jsdom on its own; the bound leaves room for a busy machine running the whole suite. jsdom lays
+    // nothing out, so the browser's layout and style work is not in this figure (TimelineTrack.test checks the
+    // track reads no layout per tick).
+    expect(median).toBeLessThan(50);
   });
 });

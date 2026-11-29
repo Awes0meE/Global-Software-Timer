@@ -1,11 +1,14 @@
-/* 全天轨迹 and 视窗台账 (v0.5.0). The track's own rows are in TimelineTrack.css, the dock in TimelineDock.css. */
+/* 时间轴 (v0.5.0): the page, the 全天轨迹 panel's head and the 视窗台账. The hero is in TimelineHero.css, the
+   track's own rows in TimelineTrack.css, the lanes in TimelineLanes.css, the dock in TimelineDock.css. Theme
+   differences ride on the page's color-scheme through light-dark(), never a theme selector. */
 
-/* ---- The page: 全天轨迹 over 视窗台账 ---- */
+/* ---- The page: the hero, 全天轨迹, 视窗台账 ---- */
 .timeline-page {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
   min-width: 0;
+  padding-bottom: 16px;
 }
 
 /* The page scrolls; the panels keep their height. */
@@ -13,20 +16,12 @@
   flex: none;
 }
 
-/* ---- 全天轨迹 ---- */
+/* ---- 全天轨迹: the head; the track carries its own padding and sits right under it ---- */
 .tl-day-panel .panel-head {
   flex-wrap: nowrap;
   min-width: 0;
-}
-
-.tl-day-summary {
-  overflow: hidden;
-  min-width: 0;
-  margin-left: 6px;
-  color: var(--ink-2);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-height: 42px;
+  padding-bottom: 2px;
 }
 
 /* Same look as the 统计 page's switch (.stats-hidden-toggle). */
@@ -37,12 +32,8 @@
   gap: 10px;
   margin-left: auto;
   color: var(--ink-2);
-  font-size: var(--type-small);
+  font-size: 13px;
   white-space: nowrap;
-}
-
-.tl-day-body {
-  padding: 0 18px 14px;
 }
 
 .tl-day-empty {
@@ -50,93 +41,144 @@
 }
 
 /* ---- 视窗台账 ---- */
+.tl-ledger {
+  --tl-ledger-neutral: light-dark(#8a92a1, #7b8493);
+}
+
+.tl-ledger .panel-head {
+  min-height: 40px;
+  padding-bottom: 2px;
+}
+
 .tl-ledger .panel-head .panel-count {
   margin-left: auto;
 }
 
 .tl-ledger-table {
-  width: 100%;
-  border-spacing: 0;
-  font-variant-numeric: tabular-nums;
+  width: calc(100% - 16px);
+  /* The spacing also opens above the head and below the last row: the margins take it back. */
+  margin: -1px 8px 7px;
+  border-spacing: 0 1px;
+  color: var(--ink-2);
+  font-size: 13px;
   table-layout: fixed;
 }
 
 .tl-ledger-table :is(th, td) {
-  padding: 0 10px;
+  height: 25px;
+  padding: 0 0 0 16px;
+  font-weight: 400;
   text-align: right;
   white-space: nowrap;
 }
 
 .tl-ledger-table :is(th, td):first-child {
-  padding-left: 18px;
+  width: 246px;
+  padding-left: 10px;
   text-align: left;
 }
 
+.tl-ledger-table :is(th, td):not(:first-child, .tl-ledger-bar) {
+  width: 108px;
+}
+
 .tl-ledger-table :is(th, td):last-child {
-  padding-right: 18px;
+  width: 114px;
+  padding-right: 14px;
+}
+
+/* Before per-segment collection the table drops 专注, 其中活跃 and 窗口; the bar keeps a normal day's width. */
+.tl-ledger-table.is-run-only .tl-ledger-bar {
+  padding-right: calc(3 * 108px);
+}
+
+.tl-ledger-table :is(th, td):first-child {
+  border-radius: var(--radius-key) 0 0 var(--radius-key);
+}
+
+.tl-ledger-table :is(th, td):last-child {
+  border-radius: 0 var(--radius-key) var(--radius-key) 0;
 }
 
 .tl-ledger-table th {
-  height: 28px;
+  height: 22px;
   color: var(--muted);
   font-size: 12px;
-  font-weight: 600;
 }
 
-.tl-ledger-table th:not(:first-child) {
-  width: 15%;
-}
-
-.tl-ledger-table.is-run-only th:not(:first-child) {
-  width: 24%;
-}
-
-.tl-ledger-table td {
-  height: 36px;
-  border-top: 1px solid var(--rule);
-  font-size: 14px;
-}
-
+/* A row under the pointer, or whose software is hovered anywhere on the page, lifts onto a soft key face. */
 .tl-ledger-table tbody tr {
+  --tl-ledger-face: transparent;
+  --tl-ledger-ring: transparent;
   cursor: pointer;
-  transition: background-color calc(180ms * var(--motion-scale)) var(--ease);
+  transition:
+    opacity calc(220ms * var(--motion-scale)) var(--ease),
+    transform calc(220ms * var(--motion-scale)) var(--ease);
 }
 
-.tl-ledger-table tbody tr:hover {
-  --muted: var(--ink-2);
-  background: var(--chip);
+.tl-ledger-table tbody td {
+  background: var(--tl-ledger-face);
+  box-shadow:
+    inset 0 1px 0 var(--tl-ledger-ring),
+    inset 0 -1px 0 var(--tl-ledger-ring);
+  transition:
+    background-color calc(180ms * var(--motion-scale)) var(--ease),
+    box-shadow calc(180ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-ledger-table tbody td:first-child {
+  box-shadow:
+    inset 0 1px 0 var(--tl-ledger-ring),
+    inset 0 -1px 0 var(--tl-ledger-ring),
+    inset 1px 0 0 var(--tl-ledger-ring);
+}
+
+.tl-ledger-table tbody td:last-child {
+  box-shadow:
+    inset 0 1px 0 var(--tl-ledger-ring),
+    inset 0 -1px 0 var(--tl-ledger-ring),
+    inset -1px 0 0 var(--tl-ledger-ring);
+}
+
+.tl-ledger-table tbody tr:is(:hover, .is-hover) {
+  --tl-ledger-face: var(--chip);
+  --tl-ledger-ring: color-mix(in srgb, var(--c) 26%, transparent);
+  transform: translateY(-1px);
+}
+
+.tl-ledger-table tbody tr:active {
+  transform: none;
 }
 
 .tl-ledger-table tbody tr.is-spotlit {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  --tl-ledger-face: var(--on);
+  --tl-ledger-ring: var(--edge-strong);
 }
 
-.tl-ledger-dim {
-  color: var(--ink-2);
+.tl-ledger-table tbody tr.is-dim {
+  opacity: 0.42;
+}
+
+.tl-ledger-table .is-strong {
+  color: var(--ink);
+  font-weight: 600;
 }
 
 .tl-ledger-name {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
 }
 
 .tl-ledger-name .software-icon-sm {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
 }
 
 .tl-ledger-name .default-mark {
-  font-size: 12px;
-}
-
-.tl-swatch {
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--tl-swatch);
+  font-size: 11px;
 }
 
 /* The row is the control; its name is the button that carries aria-pressed for the keyboard. */
@@ -162,19 +204,101 @@
   box-shadow: var(--focus);
 }
 
+/* The bar: the row's 专注 (运行 before collection) against the most, its 其中活跃 part solid, on a hairline. */
+.tl-ledger-track {
+  display: block;
+  background: linear-gradient(var(--rule), var(--rule)) left center / 100% 1px no-repeat;
+}
+
+.tl-ledger-track i {
+  display: block;
+  height: 6px;
+  min-width: 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: light-dark(
+    color-mix(in srgb, var(--c) 30%, var(--glass-solid)),
+    color-mix(in srgb, var(--c) 44%, rgb(255 255 255 / 0.12))
+  );
+}
+
+.tl-ledger-track u {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--c) 84%, var(--glass-solid));
+}
+
 .tl-ledger-empty {
   padding: 20px 18px;
 }
 
 .tl-ledger-foot {
   display: grid;
-  gap: 4px;
-  padding: 10px 18px 14px;
+  gap: 2px;
+  padding: 8px 18px 12px;
   border-top: 1px solid var(--rule);
-  color: var(--ink-2);
-  font-size: 13px;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .tl-ledger-foot p {
   margin: 0;
+}
+
+/* ---- A short window (down to 1180×760): the same page, tighter ---- */
+@media (max-height: 820px) {
+  .timeline-page {
+    gap: 10px;
+    padding-bottom: 12px;
+  }
+
+  .tl-day-panel .panel-head,
+  .tl-ledger .panel-head {
+    min-height: 38px;
+    padding-top: 8px;
+  }
+
+  .tl-ledger-table {
+    margin-bottom: 5px;
+  }
+
+  .tl-ledger-table td {
+    height: 24px;
+  }
+
+  .tl-ledger-table :is(th, td):first-child {
+    width: 210px;
+  }
+
+  .tl-ledger-table :is(th, td):not(:first-child, .tl-ledger-bar) {
+    width: 100px;
+  }
+
+  .tl-ledger-table.is-run-only .tl-ledger-bar {
+    padding-right: calc(3 * 100px);
+  }
+
+  .tl-ledger-table :is(th, td):last-child {
+    width: 108px;
+  }
+}
+
+/* ---- 减少动画: the rows only fade ---- */
+:root[data-motion="reduced"] .tl-ledger-table tbody tr {
+  transition-property: opacity;
+}
+
+:root[data-motion="reduced"] .tl-ledger-table tbody tr:is(:hover, .is-hover) {
+  transform: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tl-ledger-table tbody tr {
+    transition-property: opacity;
+  }
+
+  .tl-ledger-table tbody tr:is(:hover, .is-hover) {
+    transform: none;
+  }
 }

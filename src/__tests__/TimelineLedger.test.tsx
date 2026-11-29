@@ -4,7 +4,10 @@ import type { DurationFormat } from "../api";
 import { TimelineLedger } from "../components/TimelineLedger";
 import type { Viewport } from "../timeline/geometry";
 import type { TimelineDay } from "../timeline/model";
+import { colorProperty } from "../timeline/palette";
 import { at, BANNED_WORDS, DAY_END, DAY_START, timelineFixture } from "./support/timelineFixture";
+import panelsCss from "../components/TimelinePanels.css?raw";
+import { parseRules } from "./support/css";
 
 afterEach(() => {
   cleanup();
@@ -125,6 +128,68 @@ describe("TimelineLedger table", () => {
   it("renders nothing for a day without any record", () => {
     const { container } = setup({ day: timelineFixture({ empty: true }) });
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("TimelineLedger look", () => {
+  const rowOf = (name: string) => screen.getByRole("button", { name }).closest("tr")!;
+
+  it("tints each row with its software's palette colour, neutral without one", () => {
+    const day = timelineFixture();
+    setup({ day });
+    const property = colorProperty(day, "app:editor");
+    expect(property).toMatch(/^--tl-sw-\d+$/);
+    expect(rowOf("编辑器").style.getPropertyValue("--c")).toBe(`var(${property}, var(--tl-ledger-neutral))`);
+  });
+
+  it("draws a bar of 专注 against the most, its 其中活跃 part solid, outside the table's cells", () => {
+    setup();
+    const bar = (name: string) => rowOf(name).querySelector<HTMLElement>(".tl-ledger-track i")!;
+    // 编辑器 1.3小时 has the most; 聊天 0.5小时.
+    expect(bar("编辑器").style.width).toBe("100%");
+    expect(Number.parseFloat(bar("聊天").style.width)).toBeCloseTo((30 / 80) * 100, 1);
+    expect(bar("编辑器").querySelector("u")!.style.width).toBe("100%");
+    expect(rowOf("编辑器").querySelector(".tl-ledger-bar")).toHaveAttribute("aria-hidden", "true");
+  });
+
+  it("bars 运行 before per-segment collection", () => {
+    setup({ day: timelineFixture({ status: "before_collection" }) });
+    expect(rowOf("编辑器").querySelector<HTMLElement>(".tl-ledger-track i")!.style.width).toBe("100%");
+    expect(rowOf("编辑器").querySelector<HTMLElement>(".tl-ledger-track u")!.style.width).toBe("100%");
+  });
+
+  it("keeps the bar a normal day's width when the run-only table drops three number columns", () => {
+    const { rules } = parseRules(panelsCss);
+    const pad = (atRules: string[]) =>
+      rules.find((rule) => rule.selector === ".tl-ledger-table.is-run-only .tl-ledger-bar" && rule.atRules.join() === atRules.join())?.declarations[
+        "padding-right"
+      ];
+    const width = (atRules: string[]) =>
+      rules.find((rule) => rule.selector.includes(":not(:first-child, .tl-ledger-bar)") && rule.atRules.join() === atRules.join())?.declarations.width;
+    // The three dropped columns: 专注, 其中活跃, 窗口.
+    expect(pad([])).toBe(`calc(3 * ${width([])})`);
+    expect(pad(["@media (max-height: 820px)"])).toBe(`calc(3 * ${width(["@media (max-height: 820px)"])})`);
+    setup({ day: timelineFixture({ status: "before_collection" }) });
+    expect(document.querySelector(".tl-ledger-table")).toHaveClass("is-run-only");
+  });
+
+  it("lifts the row of the software hovered anywhere on the page, and reports its own", () => {
+    const onHoverKey = vi.fn();
+    const { rerender, props } = setup();
+    rerender(<TimelineLedger {...props} hoverKey="app:browser" onHoverKey={onHoverKey} />);
+    expect(rowOf("浏览器")).toHaveClass("is-hover");
+    expect(rowOf("编辑器")).not.toHaveClass("is-hover");
+    fireEvent.pointerEnter(rowOf("聊天"));
+    expect(onHoverKey).toHaveBeenLastCalledWith("app:chat");
+    fireEvent.pointerLeave(rowOf("聊天"));
+    expect(onHoverKey).toHaveBeenLastCalledWith(null);
+  });
+
+  it("steps the other rows back under a spotlight in the 视窗", () => {
+    setup({ spotlightKey: "app:browser" });
+    expect(rowOf("浏览器")).toHaveClass("is-spotlit");
+    expect(rowOf("编辑器")).toHaveClass("is-dim");
+    expect(rowOf("聊天")).toHaveClass("is-dim");
   });
 });
 

@@ -14,6 +14,10 @@ import headerControlsCss from "../../components/HeaderControls.css?raw";
 import timelineTrackCss from "../../components/TimelineTrack.css?raw";
 import timelineDockCss from "../../components/TimelineDock.css?raw";
 import timelinePanelsCss from "../../components/TimelinePanels.css?raw";
+import timelineHeroCss from "../../components/TimelineHero.css?raw";
+import towerHandCss from "../../components/TowerHand.css?raw";
+import timelineLanesCss from "../../components/TimelineLanes.css?raw";
+import laneStripCss from "../../components/LaneStrip.css?raw";
 import { resolveAccent, type AccentPair } from "../../accent";
 import { windowsGlowAlphas, type GlowAlphaPair } from "../../glow";
 import type { AccentId, EinkId } from "../../appearancePresets";
@@ -53,6 +57,10 @@ export function allCss(): Record<string, string> {
     "TimelineTrack.css": timelineTrackCss,
     "TimelineDock.css": timelineDockCss,
     "TimelinePanels.css": timelinePanelsCss,
+    "TimelineHero.css": timelineHeroCss,
+    "TowerHand.css": towerHandCss,
+    "TimelineLanes.css": timelineLanesCss,
+    "LaneStrip.css": laneStripCss,
   };
 }
 

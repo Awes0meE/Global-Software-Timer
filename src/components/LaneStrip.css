@@ -1,0 +1,72 @@
+/* One software's strip on the timeline's software lanes (LaneStrip.tsx, 织纹). Prefix tl-strip-.
+   Four levels, each one step heavier than the last: nothing, a dim ribbon (运行), a twilled block (挂机), a solid
+   block (活跃). The colour arrives as `color` on the root; everything is that one colour at some strength.
+   The strengths that differ between the themes are tokens of the theme blocks (styles.css, --tl-strip-*), so the
+   strip looks the same wherever it is drawn, the 「?」 legend included.
+   Only opacity ever changes (row hovered or spotlit), scaled by --motion-scale. */
+
+.tl-strip {
+  --tl-strip-wash: 0.2;
+  --tl-strip-fade: calc(160ms * var(--motion-scale, 1));
+  display: block;
+  overflow: visible;
+}
+
+/* 运行: the ribbon. Thinner rows carry a thinner ribbon, a little stronger so its hue still reads. */
+.tl-strip-run {
+  fill: currentColor;
+  opacity: var(--tl-strip-run);
+  transition: opacity var(--tl-strip-fade) var(--ease);
+}
+
+.tl-strip:is(.is-window, .is-background) .tl-strip-run {
+  opacity: calc(var(--tl-strip-run) + 0.2);
+}
+
+.tl-strip.is-hot .tl-strip-run {
+  opacity: var(--tl-strip-run-hot);
+}
+
+.tl-strip.is-hot:is(.is-window, .is-background) .tl-strip-run {
+  opacity: calc(var(--tl-strip-run-hot) + 0.2);
+}
+
+/* 挂机: the twill (a pattern in the lane's coordinates) on its wash, and the hairline frame. */
+.tl-strip-wash {
+  fill: currentColor;
+  opacity: var(--tl-strip-wash);
+}
+
+.tl-strip-hatch {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  opacity: var(--tl-strip-hatch);
+}
+
+.tl-strip-frame {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1;
+  opacity: var(--tl-strip-frame);
+  transition: opacity var(--tl-strip-fade) var(--ease);
+}
+
+.tl-strip.is-hot .tl-strip-frame {
+  opacity: var(--tl-strip-frame-hot);
+}
+
+/* 活跃: solid. A hovered or spotlit row's blocks lift a little toward white in the dark theme. */
+.tl-strip-active {
+  fill: currentColor;
+}
+
+.tl-strip-lift {
+  fill: #fff;
+  opacity: 0;
+  transition: opacity var(--tl-strip-fade) var(--ease);
+}
+
+.tl-strip.is-hot .tl-strip-lift {
+  opacity: var(--tl-strip-lift);
+}

@@ -1,127 +1,81 @@
-/* 「这一刻」 (v0.5.0): an opaque card in the track's dock row (84px), over the playhead. It follows
-   --tl-playhead-x, which the track keeps current every frame, and is clamped inside the plot. Its size is fixed
-   (room for 9 icons, 专注 first, and `+NN`), so icons coming and going never move the card. */
+/* 「这一刻」 (v0.5.0): the card under the playhead. Where it sits and its notch are TimelineTrack.css. */
+
 .tl-dock {
-  --tl-dock-w: 376px;
-  position: absolute;
-  top: 0;
-  left: 0;
-  box-sizing: border-box;
-  width: var(--tl-dock-w);
-  max-width: 100%;
-  height: 84px;
-  padding: 8px 12px 2px;
-  border-radius: var(--radius-key);
-  background: var(--glass-solid);
-  box-shadow: 0 6px 18px var(--shade), inset 0 0 0 1px var(--edge);
-  transform: translateX(
-    clamp(
-      0px,
-      calc(var(--tl-playhead-x, 0px) - var(--tl-dock-w) / 2),
-      calc(var(--tl-plot-width, 0px) - var(--tl-dock-w))
-    )
-  );
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 52px;
+  padding: 0 18px 0 12px;
+  border-radius: 15px;
+  background: var(--head-fill);
+  box-shadow:
+    inset 0 1px 0 var(--head-hi),
+    0 0 0 1px var(--edge-strong),
+    0 10px 20px -12px var(--shade-deep),
+    0 10px 20px -12px var(--shade-deep),
+    0 1px 3px -1px var(--shade);
+  white-space: nowrap;
 }
 
 .tl-dock-icons {
-  position: relative;
   display: flex;
-  align-items: flex-end;
-  gap: 6px;
-  height: 40px;
+  align-items: center;
+  gap: 8px;
 }
 
-/* The tier sets the icon's size and opacity (280ms); 聚光 dims the whole item (180ms, on and off). */
 .tl-dock-item {
-  --tl-dock-opacity: 1;
-  flex: none;
-  display: inline-flex;
-  transform-origin: left bottom;
+  display: grid;
+  place-items: center;
   transition: opacity calc(180ms * var(--motion-scale)) var(--ease);
+}
+
+/* The software with the 专注: its colour as a soft tile with an outline all round (no single-side bar). */
+.tl-dock-item.is-focus {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--tl-c) 16%, transparent);
+  box-shadow:
+    inset 0 0 0 1.5px color-mix(in srgb, var(--tl-c) 74%, transparent),
+    0 0 14px -3px color-mix(in srgb, var(--tl-c) 58%, transparent);
+}
+
+.tl-dock-item.is-focus.is-idle .tl-ico,
+.tl-dock-item.is-background {
+  opacity: 0.5;
 }
 
 .tl-dock-item.is-dimmed {
   opacity: 0.25;
 }
 
-.tl-dock-item .software-icon {
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  opacity: var(--tl-dock-opacity);
-  transition:
-    opacity calc(280ms * var(--motion-scale)) var(--ease),
-    box-shadow calc(280ms * var(--motion-scale)) var(--ease);
-}
-
-.tl-dock-item .default-mark {
-  font-size: 11px;
-}
-
-.tl-dock-item.is-window .software-icon,
-.tl-dock-item.is-running .software-icon {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
-}
-
-.tl-dock-item.is-window,
-.tl-dock-item.is-running {
-  --tl-dock-opacity: 0.95;
-}
-
-.tl-dock-item.is-background {
-  --tl-dock-opacity: 0.5;
-}
-
-/* The focused software: its identity colour as an outline and a soft glow, all round (no single-side bar). The
-   glow reaches 8px, the card's top padding, so it stays inside the card. */
-.tl-dock-item.is-focus .software-icon {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  box-shadow:
-    0 0 0 2px var(--tl-dock-color),
-    0 0 6px 1px color-mix(in srgb, var(--tl-dock-color) 60%, transparent);
-}
-
-.tl-dock-item.is-focus .default-mark {
-  font-size: 15px;
-}
-
-.tl-dock-item.is-idle {
-  --tl-dock-opacity: 0.5;
-}
-
-/* Level with the middle of the 28px icons. */
 .tl-dock-more {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  margin-left: 2px;
-  color: var(--ink-2);
-  font-size: 12px;
+  padding: 0 7px;
+  border-radius: var(--radius-pill);
+  background: var(--chip);
+  /* On --chip, --muted reads as --ink-2 (contrast trade-off 26). */
+  --muted: var(--ink-2);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 20px;
 }
 
-.tl-dock-name,
-.tl-dock-meta {
-  overflow: hidden;
-  margin: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.tl-dock-text {
+  display: grid;
+  gap: 4px;
+  padding-left: 2px;
 }
 
 .tl-dock-name {
-  margin-top: 3px;
   color: var(--ink);
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
-  line-height: 16px;
+  line-height: 18px;
 }
 
 .tl-dock-meta {
-  color: var(--ink-2);
+  color: var(--muted);
   font-size: 12px;
-  line-height: 15px;
+  line-height: 14px;
 }

@@ -1,0 +1,329 @@
+// What the pointer does over the 全天轨迹 track: a crosshair with a time chip that follows it smoothly, the ruler
+// brightening around it, the 专注 pill under it lifting, and a small card above it with that stretch's own range and
+// length. Everything that moves per frame is written straight to the DOM (refs + rAF); React renders the card
+// again only when the pointer moves on to another pill.
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { motionReduced, motionScale } from "../motion";
+import { softwareKey } from "../timeline/dayShape";
+import { xToTime, type Viewport } from "../timeline/geometry";
+import { clockLabel, formatReadoutClock, softwareName, type TimelineDay } from "../timeline/model";
+import { TrackIcon, lengthText, tintStyle } from "./TimelineTrackParts";
+
+/** A pill or tile of the band, as the hover needs it. In the DOM it is `[data-mark="<index>"]`. */
+export interface HoverMark {
+  /** Its left and right edge in the band's laid-out px (see `pan` and `zoom`). */
+  x0: number;
+  x1: number;
+  /** The time it covers, epoch ms: the stretch's own, also where the 视窗 cuts it. */
+  from: number;
+  to: number;
+  /** A software key or HIDDEN. */
+  id: string;
+  idle: boolean;
+}
+
+export interface TrackHoverProps {
+  day: TimelineDay;
+  view: Viewport;
+  /** The plot's width, px (> 0). */
+  width: number;
+  /** Close in: clocks carry seconds. */
+  exact: boolean;
+  marks: HoverMark[];
+  /** The laid-out band is drawn at `pan + zoom × x` (a drag or the wheel moves it before it is laid out again). */
+  pan: number;
+  zoom: number;
+  /** The track's root: the pointer is read over all of it. */
+  rootRef: RefObject<HTMLDivElement>;
+  /** The band's plot: a pill is hovered only inside its height. */
+  bandRef: RefObject<HTMLDivElement>;
+  /** The playhead's x and half its pill's width: the time chip yields to it. Null when out of sight. */
+  playX: number | null;
+  playHalf: number;
+  /** The software hovered anywhere on the page. */
+  hoverKey: string | null;
+  onHoverKey: (key: string | null) => void;
+  /** The ruler's ticks once more, shown bright around the pointer. A new value whenever they are laid out again. */
+  ruler: ReactNode;
+  /** How the laid-out ruler is moved during a drag or the wheel. */
+  panStyle: CSSProperties | undefined;
+}
+
+/** The bright stretch of ruler around the pointer, px. */
+const LENS = 240;
+/** It shows at most this far past either end of the plot (the groove's own overhang), px. */
+const LENS_BLEED = 6;
+/** The pointer rests this long on a software before the rest of the page quiets down, ms. */
+const DWELL = 240;
+/** The crosshair closes most of its distance to the pointer in about this long, ms. */
+const FOLLOW = 58;
+/** The card sits above the ruler, in the panel head's row: it stops this far before the plot's right end, px. */
+const ROOM_RIGHT = 150;
+
+function markAt(marks: HoverMark[], x: number): number {
+  for (let index = 0; index < marks.length; index += 1) {
+    if (marks[index].x0 <= x && x < marks[index].x1) return index;
+    if (marks[index].x0 > x) break;
+  }
+  return -1;
+}
+
+export function TrackHover(props: TrackHoverProps) {
+  const { day, width, exact, marks, rootRef, bandRef, ruler, panStyle } = props;
+  const lineRef = useRef<HTMLDivElement>(null);
+  const chipRef = useRef<HTMLElement>(null);
+  const lensRef = useRef<HTMLDivElement>(null);
+  const lensInRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  /** The mark the card describes (it keeps the last one while fading out), and whether it shows. */
+  const [index, setIndex] = useState(-1);
+  const [shown, setShown] = useState(false);
+  const wasShown = useRef(false);
+
+  const live = useRef(props);
+  live.current = props;
+  const motion = useRef({
+    x: 0,
+    target: 0,
+    frame: 0,
+    last: 0,
+    on: false,
+    mark: -1,
+    key: null as string | null,
+    told: null as string | null,
+    dwell: 0,
+    text: "",
+  });
+  const toLaid = (x: number) => (x - live.current.pan) / live.current.zoom;
+
+  /** The ruler's labels (and their bright copies), at their laid-out x: the one the time chip covers steps aside. */
+  const labels = useRef<{ node: HTMLElement; x: number; off: boolean }[]>([]);
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    for (const label of labels.current) label.node.style.opacity = "";
+    labels.current = Array.from(root.querySelectorAll<HTMLElement>(".tl-tick em[data-x]")).map((node) => ({
+      node,
+      x: Number(node.dataset.x),
+      off: false,
+    }));
+    if (motion.current.on) place(motion.current.x);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ruler]);
+  const clearLabels = (x: number | null, reach: number) => {
+    const { pan, zoom } = live.current;
+    for (const label of labels.current) {
+      const off = x !== null && Math.abs(label.x * zoom + pan - x) < reach;
+      if (off === label.off) continue;
+      label.off = off;
+      label.node.style.opacity = off ? "0" : "";
+    }
+  };
+
+  const place = (x: number) => {
+    const { day: current, view, width: plot, exact: close, playX, playHalf } = live.current;
+    clearLabels(x, close ? 52 : 38);
+    const line = lineRef.current;
+    if (line) line.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
+    // The lens's box starts LENS_BLEED px before the plot (it is clipped there, .tl-lens-clip).
+    if (lensRef.current) lensRef.current.style.transform = `translate3d(${(x - LENS / 2 + LENS_BLEED).toFixed(2)}px, 0, 0)`;
+    if (lensInRef.current) lensInRef.current.style.transform = `translate3d(${(LENS / 2 - x).toFixed(2)}px, 0, 0)`;
+    const chip = chipRef.current;
+    if (chip) {
+      // The ruler's and the card's clocks: 24:00 at the day's end, the repeated hour of a 25-hour day told apart.
+      const t = xToTime(Math.min(Math.max(x, 0), plot), view, plot);
+      const text = close ? formatReadoutClock(current, t) : clockLabel(current, t);
+      if (text !== motion.current.text) {
+        motion.current.text = text;
+        chip.textContent = text;
+      }
+      // Beside the playhead its own pill says the time.
+      chip.style.opacity = playX !== null && Math.abs(x - playX) < playHalf + (close ? 34 : 24) ? "0" : "";
+    }
+  };
+
+  const aim = (x: number, snap: boolean) => {
+    const state = motion.current;
+    state.target = x;
+    if (snap || motionReduced() || typeof requestAnimationFrame !== "function") {
+      state.x = x;
+      place(x);
+      return;
+    }
+    if (state.frame !== 0) return;
+    state.last = performance.now();
+    const step = (at: number) => {
+      const dt = Math.min(64, at - state.last);
+      state.last = at;
+      state.x += (state.target - state.x) * (1 - Math.exp(-dt / (FOLLOW * motionScale())));
+      if (Math.abs(state.target - state.x) < 0.2) state.x = state.target;
+      place(state.x);
+      state.frame = state.x === state.target ? 0 : requestAnimationFrame(step);
+    };
+    state.frame = requestAnimationFrame(step);
+  };
+
+  /** The pill under the pointer changes: lift it, show its card and, once the pointer rests, quiet the rest. */
+  const setMark = (next: number) => {
+    const state = motion.current;
+    const root = rootRef.current;
+    if (next === state.mark || !root) return;
+    root.querySelector(`[data-mark="${state.mark}"]`)?.removeAttribute("data-lift");
+    state.mark = next;
+    const mark = next >= 0 ? live.current.marks[next] : null;
+    if (mark) {
+      root.querySelector(`[data-mark="${next}"]`)?.setAttribute("data-lift", "");
+      setIndex(next);
+    }
+    setShown(mark !== null);
+    const key = mark ? softwareKey(mark.id) : null;
+    if (key === state.key) return;
+    state.key = key;
+    window.clearTimeout(state.dwell);
+    if (state.told !== null) {
+      // Cleared only if the page still hovers it: the lanes or the ledger may have moved on.
+      if (live.current.hoverKey === state.told) live.current.onHoverKey(null);
+      state.told = null;
+    }
+    if (key === null) return;
+    state.dwell = window.setTimeout(() => {
+      state.told = key;
+      live.current.onHoverKey(key);
+    }, DWELL * motionScale());
+  };
+
+  const leave = () => {
+    const state = motion.current;
+    if (!state.on) return;
+    state.on = false;
+    rootRef.current?.removeAttribute("data-hover");
+    clearLabels(null, 0);
+    setMark(-1);
+  };
+
+  // The pointer, read over the whole track (the lanes included), so the crosshair runs through every row.
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    // During a drag or the wheel (data-gesture) the band's box is the one read before: every frame of a gesture
+    // lays the page out anew, and reading the box then would force that layout per pointer move. A scroll drops it.
+    let held: DOMRect | null = null;
+    const onScroll = () => {
+      held = null;
+    };
+    const onMove = (event: PointerEvent) => {
+      const band = bandRef.current;
+      const plot = live.current.width;
+      if (!band || plot <= 0 || event.pointerType === "touch") return;
+      const box = held !== null && root.hasAttribute("data-gesture") ? held : band.getBoundingClientRect();
+      held = box;
+      const x = event.clientX - box.left;
+      if (x < 0 || x > plot) {
+        leave();
+        return;
+      }
+      const state = motion.current;
+      aim(x, !state.on);
+      if (!state.on) {
+        state.on = true;
+        root.setAttribute("data-hover", "");
+      }
+      const inBand = event.clientY >= box.top && event.clientY <= box.bottom;
+      setMark(inBand ? markAt(live.current.marks, toLaid(x)) : -1);
+    };
+    root.addEventListener("pointermove", onMove);
+    root.addEventListener("pointerleave", leave);
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    return () => {
+      root.removeEventListener("pointermove", onMove);
+      root.removeEventListener("pointerleave", leave);
+      document.removeEventListener("scroll", onScroll, { capture: true });
+      if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(motion.current.frame);
+      motion.current.frame = 0;
+      window.clearTimeout(motion.current.dwell);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // The band was laid out again (another zoom, another day): the lifted pill is a new element.
+  useLayoutEffect(() => {
+    const state = motion.current;
+    const root = rootRef.current;
+    if (!root || !state.on || state.mark < 0) return;
+    root.querySelectorAll("[data-lift]").forEach((node) => node.removeAttribute("data-lift"));
+    state.mark = -1;
+    setMark(markAt(marks, toLaid(state.target)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marks]);
+
+  // The card sits over its pill, kept inside the plot; between two pills it glides, but it never slides in from
+  // where it was last shown.
+  const mark = index >= 0 && index < marks.length ? marks[index] : null;
+  const centre = mark ? props.pan + ((mark.x0 + mark.x1) / 2) * props.zoom : 0;
+  // Measured when the card says something else; a drag only moves it (no layout read per frame).
+  const cardWidth = useRef(0);
+  useLayoutEffect(() => {
+    if (cardRef.current && mark) cardWidth.current = cardRef.current.offsetWidth;
+  }, [mark, shown]);
+  useLayoutEffect(() => {
+    const card = cardRef.current;
+    if (!card || !mark) return;
+    const w = cardWidth.current;
+    // Above the ruler it shares the row with the panel's 包含隐藏软件 switch, which keeps the last ROOM_RIGHT px.
+    const most = width + 6 - w - (rootRef.current?.hasAttribute("data-stuck") ? 0 : ROOM_RIGHT);
+    const x = Math.min(Math.max(centre - w / 2, -6), Math.max(-6, most));
+    card.style.setProperty("--tl-ox", `${(centre - x).toFixed(1)}px`);
+    if (shown && !wasShown.current) {
+      card.style.transition = "none";
+      card.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+      void card.offsetWidth;
+      card.style.transition = "";
+    } else if (shown) {
+      card.style.transform = `translate3d(${x.toFixed(1)}px, 0, 0)`;
+    }
+    wasShown.current = shown;
+  }, [mark, shown, width, centre, rootRef]);
+
+  let card: ReactNode = null;
+  if (mark) {
+    const key = softwareKey(mark.id);
+    const name = key === null ? "已隐藏软件" : softwareName(day, key);
+    const clock = (time: number) => (exact ? formatReadoutClock(day, time) : clockLabel(day, time));
+    // The stretch's own range and its own length: the two always agree.
+    card = (
+      <div className={`tl-hovercard${shown ? " is-on" : ""}`} ref={cardRef} style={tintStyle(day, key)}>
+        <div className="tl-hovercard-in">
+          {key !== null ? <TrackIcon day={day} id={key} size={18} /> : null}
+          <b>{mark.idle ? `挂机 · ${name}` : name}</b>
+          <span className="num">
+            {clock(mark.from)}–{clock(mark.to)}
+          </span>
+          <strong className="num">{lengthText(mark.to - mark.from)}</strong>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* What belongs to the ruler and the band stays with them when they are pinned. */}
+      <div className="tl-pin">
+        {/* Clipped to the plot: near its ends the lens would reach out of the page and scroll it sideways. */}
+        <div className="tl-lens-clip">
+          <div className="tl-lens" ref={lensRef}>
+            <div ref={lensInRef} style={{ width }}>
+              <div className="tl-track-pan" style={panStyle}>
+                {ruler}
+              </div>
+            </div>
+          </div>
+        </div>
+        {card}
+      </div>
+      <div className="tl-cross" ref={lineRef}>
+        <em className="num" ref={chipRef} />
+        <i />
+      </div>
+    </>
+  );
+}

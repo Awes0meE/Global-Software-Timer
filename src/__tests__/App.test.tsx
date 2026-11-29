@@ -2058,7 +2058,6 @@ describe("App", () => {
   });
 
   it("opens 时间轴 from the sidebar", async () => {
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
     const invokeDefault = mockInvoke.getMockImplementation()!;
     mockInvoke.mockImplementation((name, invokeArgs: { date: string; includeHidden: boolean }) =>
       name === "get_timeline_summary"
@@ -2074,17 +2073,18 @@ describe("App", () => {
 
     expect(await screen.findByRole("heading", { level: 2, name: "时间轴" })).toBeInTheDocument();
     expect(timeline).toHaveAttribute("aria-current", "page");
-    expect(await screen.findByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "当日概况" })).toBeInTheDocument();
     // The header's right side holds the zoom presets and no export key.
     const actions = container.querySelector(".page-header .window-actions") as HTMLElement;
     expect(within(actions).getAllByRole("radio").map((radio) => radio.textContent)).toEqual([
+      "自动",
       "24小时",
       "6小时",
       "1小时",
       "10分钟",
     ]);
     expect(within(actions).queryAllByRole("button")).toEqual([]);
-    expect(within(actions).getByRole("radio", { name: "24小时" })).toHaveAttribute("aria-checked", "true");
+    expect(within(actions).getByRole("radio", { name: "自动" })).toHaveAttribute("aria-checked", "true");
     vi.restoreAllMocks();
   });
 });
@@ -2203,8 +2203,6 @@ describe("App date browsing", () => {
       if (command === "get_milestone_software") return [];
       return undefined;
     });
-    // jsdom has no canvas: the track skips drawing.
-    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
   });
 
   afterEach(() => {
@@ -2252,7 +2250,7 @@ describe("App date browsing", () => {
     const yesterday = shiftDays(today, -1);
 
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
-    expect(await screen.findByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "当日概况" })).toBeInTheDocument();
     expect(dateKey()).toHaveTextContent(today);
     await waitFor(() => expect(screen.getByRole("button", { name: "前一天" })).toBeEnabled());
 
@@ -2267,9 +2265,9 @@ describe("App date browsing", () => {
     expect(dashboardCalls.filter((date) => date !== undefined)).toEqual([]);
 
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
-    expect(await screen.findByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "当日概况" })).toBeInTheDocument();
     expect(dateKey()).toHaveTextContent(today);
-    expect(screen.getByRole("radio", { name: "24小时" })).toHaveAttribute("aria-checked", "true");
+    expect(screen.getByRole("radio", { name: "自动" })).toHaveAttribute("aria-checked", "true");
     await waitFor(() => expect(timelineReads[timelineReads.length - 1]).toBe(today));
   });
 
@@ -2289,7 +2287,7 @@ describe("App date browsing", () => {
     expect(await screen.findByRole("heading", { level: 2, name: "时间轴" })).toBeInTheDocument();
     expect(dateKey()).toHaveTextContent(date);
     await waitFor(() => expect(timelineReads).toEqual([date]));
-    expect(await screen.findByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "当日概况" })).toBeInTheDocument();
   });
 
   // No small print in the sidebar (user, 2026-11-26): the name, the nav, the recording lamp and the version.

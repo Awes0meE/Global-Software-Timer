@@ -1,9 +1,38 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TimelineSummary } from "../api";
-import { TimelineTrack } from "../components/TimelineTrack";
+import type { TimelineLanesProps } from "../components/TimelineLanes";
+import { TimelineTrack, type TimelineTrackProps } from "../components/TimelineTrack";
+import trackCss from "../components/TimelineTrack.css?raw";
+import { focusStretches } from "../timeline/dayShape";
 import { fullDayView, type Viewport } from "../timeline/geometry";
 import { parseTimeline, type TimelineDay } from "../timeline/model";
+import { colorProperty, paletteProperties } from "../timeline/palette";
+import { contrast, parseColor, parseRules, token, type Rgba, type Theme } from "./support/css";
+import { buildDay, h as utc, HOUR as UTC_HOUR, stressSpec, T0, type SegmentSpec } from "./support/timelineDayBuilder";
+
+// The lanes are their own component (TimelineLanes.test.tsx); here only what the track hands them.
+const lanes = vi.hoisted(() => ({ last: null as TimelineLanesProps | null }));
+vi.mock("../components/TimelineLanes", () => ({
+  TimelineLanes: (props: TimelineLanesProps) => {
+    lanes.last = props;
+    return <div data-testid="lanes" />;
+  },
+}));
+
+// How often an icon of the band, the card or the hover is rendered: a hover change must not build the band again.
+const icons = vi.hoisted(() => ({ renders: 0 }));
+vi.mock("../components/TimelineTrackParts", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../components/TimelineTrackParts")>();
+  return {
+    ...actual,
+    TrackIcon: (props: Parameters<typeof actual.TrackIcon>[0]) => {
+      icons.renders += 1;
+      return actual.TrackIcon(props);
+    },
+  };
+});
 
 // Hand-built fixture, not real usage records. Local wall-clock instants so the clock texts hold in any zone.
 const HOUR = 3_600_000;
@@ -13,15 +42,11 @@ const DAY_END = new Date(2026, 10, 28).getTime();
 const iso = (ms: number) => new Date(ms).toISOString().replace("Z", "+00:00");
 const PLOT_WIDTH = 1000;
 
-function fixture(
-  options: {
-    generatedAt?: number;
-    extraLanes?: number;
-    status?: TimelineSummary["day_status"];
-    collectionStartedAt?: number;
-  } = {},
-): TimelineDay {
-  const rows: [number, number, string | null, boolean, string][] = [
+function fixture(options: { generatedAt?: number; early?: boolean } = {}): TimelineDay {
+  type Row = [number, number, string | null, boolean, string];
+  const early: Row[] = options.early ? [[at(0, 5), at(0, 35), "app:editor", true, "tracker_started"]] : [];
+  const rows: Row[] = [
+    ...early,
     [at(9), at(10), "app:editor", true, "tracker_started"],
     [at(10), at(10, 30), "app:browser", true, "focus_changed"],
     [at(10, 30), at(11), "app:browser", false, "activity_changed"],
@@ -36,19 +61,17 @@ function fixture(
     is_active: active,
     start_reason: reason as TimelineSummary["segments"][number]["start_reason"],
   }));
-  const extra = Array.from({ length: options.extraLanes ?? 0 }, (_, index) => `app:extra${index}`);
   const running = [
     { key: "app:editor", spans: [[at(8, 50), at(12)]] },
     { key: "app:browser", spans: [[at(9, 30), at(11, 30)]] },
-    ...extra.map((key) => ({ key, spans: [[at(9), at(10)]] })),
   ];
   const raw: TimelineSummary = {
     date: "2026-11-27",
     day_start: iso(at(0)),
     day_end: iso(DAY_END),
     generated_at: iso(options.generatedAt ?? new Date(2026, 10, 28, 9).getTime()),
-    day_status: options.status ?? "collected",
-    collection_started_at: iso(options.collectionStartedAt ?? at(0) - 30 * 24 * HOUR),
+    day_status: "collected",
+    collection_started_at: iso(at(0) - 30 * 24 * HOUR),
     first_recorded_date: "2026-10-01",
     segments,
     focus_segments: segments.map(({ start, end, seconds, focus_identity_key, focus_hidden }) => ({
@@ -68,44 +91,35 @@ function fixture(
     software: [
       { identity_key: "app:editor", display_name: "编辑器", icon_url: null, is_hidden: false },
       { identity_key: "app:browser", display_name: "浏览器", icon_url: null, is_hidden: false },
-      ...extra.map((key) => ({ identity_key: key, display_name: key, icon_url: null, is_hidden: false })),
     ],
   };
   return parseTimeline(raw);
 }
 
-interface Setup {
-  day?: TimelineDay;
-  view?: Viewport;
-  playhead?: number;
-  spotlightKey?: string | null;
-}
+type Setup = Partial<Omit<TimelineTrackProps, "onViewChange" | "onPlayheadChange">>;
 
-function setup({ day = fixture(), view, playhead = at(9, 30), spotlightKey = null }: Setup = {}) {
+function setup({ day = fixture(), view, playhead = at(9, 30), ...rest }: Setup = {}) {
   const onViewChange = vi.fn();
   const onPlayheadChange = vi.fn();
-  const props = {
-    day,
-    view: view ?? fullDayView(day),
-    playhead,
-    spotlightKey,
-    onViewChange,
-    onPlayheadChange,
-  };
+  const props: TimelineTrackProps = { day, view: view ?? fullDayView(day), playhead, onViewChange, onPlayheadChange, ...rest };
   const result = render(<TimelineTrack {...props} />);
-  const slider = screen.getByRole("slider");
-  const plot = result.container.querySelector<HTMLElement>(".tl-track-plot")!;
-  return { ...result, props, slider, plot, onViewChange, onPlayheadChange };
+  const slider = screen.getByRole("slider", { name: "全天轨迹" });
+  const root = result.container.querySelector<HTMLElement>(".tl-track")!;
+  const hit = result.container.querySelector<HTMLElement>(".tl-track-hit")!;
+  const headHit = result.container.querySelector<HTMLElement>(".tl-track-head-hit")!;
+  return { ...result, props, slider, root, hit, headHit, onViewChange, onPlayheadChange };
 }
 
 const spanOf = (view: Viewport) => view.end - view.start;
 const lastView = (spy: ReturnType<typeof vi.fn>) => spy.mock.calls[spy.mock.calls.length - 1][0] as Viewport;
-
-let getContext: ReturnType<typeof vi.spyOn>;
+const click = (node: HTMLElement, clientX: number) => {
+  fireEvent.pointerDown(node, { clientX, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+  fireEvent.pointerUp(node, { clientX, clientY: 100, pointerId: 1 });
+};
 
 beforeEach(() => {
-  // jsdom has no canvas: getContext answers null, as it does without the canvas package.
-  getContext = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  lanes.last = null;
+  // jsdom lays nothing out: every box is the plot, 1000px wide from x = 0.
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
     x: 0,
     y: 0,
@@ -119,16 +133,21 @@ beforeEach(() => {
   } as DOMRect);
 });
 
-const originalMatchMedia = window.matchMedia;
-
 afterEach(() => {
   cleanup();
-  window.matchMedia = originalMatchMedia;
-  vi.unstubAllGlobals();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   delete document.documentElement.dataset.motion;
   delete (Element.prototype as Partial<Element>).animate;
 });
+
+function mockAnimate() {
+  const animate = vi.fn(function (this: Element) {
+    return { cancel: vi.fn(), finish: vi.fn(), addEventListener: vi.fn() };
+  });
+  (Element.prototype as unknown as { animate: unknown }).animate = animate;
+  return animate;
+}
 
 describe("TimelineTrack slider", () => {
   it("is a focusable slider over the day's seconds that reads the time and the focus", () => {
@@ -140,16 +159,19 @@ describe("TimelineTrack slider", () => {
     expect(slider).toHaveAttribute("aria-valuetext", "09:30:00，专注 编辑器");
   });
 
-  it("reads 挂机 and the desktop with the dock's wording", () => {
+  it("reads 挂机 and the desktop with the card's wording", () => {
     const { rerender, props, slider } = setup({ playhead: at(10, 45) });
     expect(slider).toHaveAttribute("aria-valuetext", "10:45:00，挂机 · 浏览器");
     rerender(<TimelineTrack {...props} playhead={at(11, 15)} />);
     expect(slider).toHaveAttribute("aria-valuetext", "11:15:00，桌面或未识别软件");
   });
 
-  it("hides the canvas from assistive tech", () => {
-    const { container } = setup();
-    expect(container.querySelector("canvas")).toHaveAttribute("aria-hidden", "true");
+  // A slider's children are presentational: the lanes' keys and the edge chips must stay outside it.
+  it("holds no controls: the lanes and the edge chips sit beside the slider", () => {
+    const { slider, container } = setup({ day: fixture({ early: true }), auto: true, onWholeDay: vi.fn() });
+    expect(slider.querySelector("button")).toBeNull();
+    expect(slider.contains(container.querySelector(".tl-track-lanes"))).toBe(false);
+    expect(screen.getByRole("button", { name: "显示全天" })).toBeInTheDocument();
   });
 });
 
@@ -168,10 +190,14 @@ describe("TimelineTrack keyboard", () => {
     expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9, 30));
   });
 
-  it("keeps the playhead inside the day", () => {
-    const { slider, onPlayheadChange } = setup({ playhead: at(0, 0, 30) });
+  it("keeps the playhead inside the day, and today before 此刻", () => {
+    const { slider, onPlayheadChange, unmount } = setup({ playhead: at(0, 0, 30) });
     fireEvent.keyDown(slider, { key: "ArrowLeft" });
     expect(onPlayheadChange).toHaveBeenLastCalledWith(at(0));
+    unmount();
+    const today = setup({ day: fixture({ generatedAt: at(15) }), playhead: at(14, 55) });
+    fireEvent.keyDown(today.slider, { key: "ArrowRight", shiftKey: true });
+    expect(today.onPlayheadChange).toHaveBeenLastCalledWith(at(15));
   });
 
   it("leaves Ctrl+arrows to the page's date keys", () => {
@@ -201,288 +227,516 @@ describe("TimelineTrack keyboard", () => {
 
 describe("TimelineTrack pointer and wheel", () => {
   it("zooms by 1.0015^Δy with the instant under the pointer held still", () => {
-    const { plot, onViewChange, props } = setup();
+    const { hit, onViewChange, props } = setup();
     const x = 375;
     const anchor = props.view.start + (x / PLOT_WIDTH) * spanOf(props.view);
-    fireEvent.wheel(plot, { deltaY: -200, clientX: x, clientY: 100 });
+    fireEvent.wheel(hit, { deltaY: -200, clientX: x, clientY: 100 });
     const next = lastView(onViewChange);
     expect(spanOf(next)).toBeCloseTo(24 * HOUR * 1.0015 ** -200, -1);
     expect(next.start + (x / PLOT_WIDTH) * spanOf(next)).toBeCloseTo(anchor, -1);
   });
 
   it("never zooms in below 10 minutes", () => {
-    const { plot, onViewChange } = setup({ view: { start: at(9), end: at(9, 20) } });
-    fireEvent.wheel(plot, { deltaY: -2000, clientX: 500, clientY: 100 });
+    const { hit, onViewChange } = setup({ view: { start: at(9), end: at(9, 20) } });
+    fireEvent.wheel(hit, { deltaY: -2000, clientX: 500, clientY: 100 });
     expect(spanOf(lastView(onViewChange))).toBe(10 * MINUTE);
   });
 
-  it("returns to the whole day on double-click", () => {
-    const { plot, onViewChange } = setup({ view: { start: at(9), end: at(10) } });
-    fireEvent.doubleClick(plot);
-    expect(lastView(onViewChange)).toEqual({ start: at(0), end: DAY_END });
-  });
-
-  it("moves the playhead to the instant under the pointer", () => {
-    const { plot, onPlayheadChange } = setup({ view: { start: at(8), end: at(12) } });
-    fireEvent.pointerMove(plot, { clientX: 250, clientY: 100 });
-    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9));
-  });
-
-  it("zooms with the wheel over the rows above the lanes, and stops the page scrolling there", () => {
-    const { plot, onViewChange } = setup();
-    for (const clientY of [10, 50, 100, 150]) {
-      const notPrevented = fireEvent.wheel(plot, { deltaY: -100, clientX: 500, clientY });
-      expect(notPrevented, `y ${clientY}`).toBe(false);
+  it("zooms with the wheel over the rows above the lanes and the pinned head, and stops the page scrolling there", () => {
+    const { hit, headHit, slider, onViewChange } = setup();
+    for (const target of [hit, headHit, slider]) {
+      expect(fireEvent.wheel(target, { deltaY: -100, clientX: 500, clientY: 100 })).toBe(false);
     }
-    expect(onViewChange).toHaveBeenCalledTimes(4);
+    expect(onViewChange).toHaveBeenCalledTimes(3);
   });
 
   it("leaves the wheel over the lanes to the page", () => {
-    const { plot, onViewChange } = setup();
-    const notPrevented = fireEvent.wheel(plot, { deltaY: -100, clientX: 500, clientY: 230 });
-    expect(notPrevented).toBe(true);
+    const { onViewChange } = setup();
+    expect(fireEvent.wheel(screen.getByTestId("lanes"), { deltaY: -100, clientX: 500, clientY: 100 })).toBe(true);
     expect(onViewChange).not.toHaveBeenCalled();
   });
 
-  it("pans by dragging, without moving the playhead", () => {
-    const { plot, onViewChange, onPlayheadChange } = setup({ view: { start: at(8), end: at(12) } });
-    fireEvent.pointerDown(plot, { clientX: 500, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
-    fireEvent.pointerMove(plot, { clientX: 400, clientY: 100, buttons: 1, pointerId: 1 });
+  it("moves the playhead to the instant under a click, never past 此刻", () => {
+    const { hit, onPlayheadChange, unmount } = setup({ view: { start: at(8), end: at(12) } });
+    click(hit, 250);
+    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9));
+    unmount();
+    const today = setup({ day: fixture({ generatedAt: at(10) }), view: { start: at(8), end: at(12) } });
+    click(today.headHit, 900);
+    expect(today.onPlayheadChange).toHaveBeenLastCalledWith(at(10));
+  });
+
+  it("pans by dragging more than 3px, without moving the playhead", () => {
+    const { hit, onViewChange, onPlayheadChange } = setup({ view: { start: at(8), end: at(12) } });
+    fireEvent.pointerDown(hit, { clientX: 500, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 498, clientY: 100, buttons: 1, pointerId: 1 });
+    expect(onViewChange).not.toHaveBeenCalled();
+    fireEvent.pointerMove(hit, { clientX: 400, clientY: 100, buttons: 1, pointerId: 1 });
     expect(lastView(onViewChange)).toEqual({ start: at(8, 24), end: at(12, 24) });
-    fireEvent.pointerUp(plot, { clientX: 400, clientY: 100, pointerId: 1 });
+    fireEvent.pointerUp(hit, { clientX: 400, clientY: 100, pointerId: 1 });
     expect(onPlayheadChange).not.toHaveBeenCalled();
+  });
+
+  it("returns to the whole day on double-click", () => {
+    const { hit, onViewChange } = setup({ view: { start: at(9), end: at(10) } });
+    fireEvent.doubleClick(hit);
+    expect(lastView(onViewChange)).toEqual({ start: at(0), end: DAY_END });
+  });
+
+  it("asks the page for the whole day when it handles it", () => {
+    const onWholeDay = vi.fn();
+    const { hit, onViewChange } = setup({ view: { start: at(9), end: at(10) }, onWholeDay });
+    fireEvent.doubleClick(hit);
+    expect(onWholeDay).toHaveBeenCalledTimes(1);
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 });
 
-describe("TimelineTrack lanes and marks", () => {
-  it("labels each lane with the software's name and collapses the rest over 8 hours", () => {
-    setup({ day: fixture({ extraLanes: 6 }) });
-    expect(screen.getByText("编辑器")).toBeInTheDocument();
-    expect(screen.getByText("浏览器")).toBeInTheDocument();
-    expect(screen.getByText("+2 个")).toBeInTheDocument();
+describe("TimelineTrack 专注 band", () => {
+  const pills = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>(".tl-pill")];
+  const tiles = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>(".tl-tile")];
+
+  it("draws each stretch from afar as a pill in its software's colour, with its icon where it is wide enough", () => {
+    const day = fixture();
+    const { container } = setup({ day });
+    const drawn = pills(container);
+    expect(drawn.length).toBe(focusStretches(day, (24 * HOUR) / PLOT_WIDTH, 28).length);
+    const editor = drawn[0];
+    expect(editor.style.getPropertyValue("--tl-c")).toBe(`var(${colorProperty(day, "app:editor")}, var(--faint))`);
+    expect(editor.querySelector('[role="img"]')).toHaveAttribute("aria-label", "编辑器 图标");
+    // Seen from afar there are no names, only icons; the desktop is never a pill.
+    expect(container.querySelector(".tl-track-band b")).toBeNull();
   });
 
-  it("lists every software running in view at 8 hours or less", () => {
-    setup({ day: fixture({ extraLanes: 6 }), view: { start: at(6), end: at(14) } });
-    expect(screen.queryByText(/^\+\d+ 个$/)).not.toBeInTheDocument();
-    expect(screen.getByText("app:extra5")).toBeInTheDocument();
+  it("names every stretch close in (2 hours or less), 挂机 included", () => {
+    const { container } = setup({ view: { start: at(9), end: at(11) } });
+    expect(tiles(container).map((tile) => tile.querySelector("b")?.textContent)).toEqual(["编辑器", "浏览器", "挂机 · 浏览器"]);
+    expect(tiles(container)[2]).toHaveClass("is-idle");
+    expect(container.querySelector(".tl-track")).toHaveClass("is-exact");
   });
 
-  it("dims every lane but the spotlit one", () => {
-    const { container } = setup({ spotlightKey: "app:browser" });
-    const dimmed = [...container.querySelectorAll(".tl-lane-label.is-dimmed")].map(
-      (node) => node.lastElementChild?.textContent,
-    );
-    expect(dimmed).toEqual(["编辑器"]);
+  it("dims everything but the spotlit software, and quiets everything but the hovered one", () => {
+    const { container, rerender, props } = setup({ view: { start: at(9), end: at(11) }, spotlightKey: "app:browser" });
+    const looks = () => tiles(container).map((tile) => [tile.classList.contains("is-dim"), tile.classList.contains("is-quiet")]);
+    expect(looks()).toEqual([
+      [true, false],
+      [false, false],
+      [false, false],
+    ]);
+    rerender(<TimelineTrack {...props} spotlightKey={null} hoverKey="app:editor" />);
+    expect(looks()).toEqual([
+      [false, false],
+      [false, true],
+      [false, true],
+    ]);
   });
 
-  it("draws the 此刻 line only today", () => {
-    const today = fixture({ generatedAt: at(15) });
-    const { container, unmount } = setup({ day: today, playhead: at(15) });
-    expect(container.querySelector(".tl-track-now")).not.toBeNull();
-    unmount();
+  it("lifts the stretch under the pointer, shows its own range and length, and reports it after a short rest", async () => {
+    const onHoverKey = vi.fn();
+    const { container, root, rerender, props } = setup({ view: { start: at(9), end: at(11) }, onHoverKey });
+    // 10:15 is the 浏览器 stretch 10:00–10:30.
+    fireEvent.pointerMove(root, { clientX: 625, clientY: 100 });
+    expect(container.querySelector("[data-lift]")?.querySelector("b")).toHaveTextContent("浏览器");
+    const card = container.querySelector(".tl-hovercard")!;
+    expect(card).toHaveClass("is-on");
+    expect([...card.querySelectorAll("b, .num")].map((node) => node.textContent)).toEqual(["浏览器", "10:00:00–10:30:00", "30分钟"]);
+    expect(onHoverKey).not.toHaveBeenCalled();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(onHoverKey).toHaveBeenLastCalledWith("app:browser");
+    // The page now hovers it; leaving clears it.
+    rerender(<TimelineTrack {...props} onHoverKey={onHoverKey} hoverKey="app:browser" />);
+    fireEvent.pointerLeave(root);
+    expect(onHoverKey).toHaveBeenLastCalledWith(null);
+    expect(container.querySelector("[data-lift]")).toBeNull();
+  });
+
+  it("leaves the page's hover alone when something else took it", async () => {
+    const onHoverKey = vi.fn();
+    const { root, rerender, props } = setup({ view: { start: at(9), end: at(11) }, onHoverKey });
+    fireEvent.pointerMove(root, { clientX: 625, clientY: 100 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    // The ledger took the hover meanwhile.
+    rerender(<TimelineTrack {...props} onHoverKey={onHoverKey} hoverKey="app:editor" />);
+    onHoverKey.mockClear();
+    fireEvent.pointerLeave(root);
+    expect(onHoverKey).not.toHaveBeenCalled();
+  });
+
+  it("writes a blank's explanation where it is wide enough", () => {
+    const { container } = setup();
+    expect([...container.querySelectorAll(".tl-blank")].map((node) => node.textContent)).toContain("未开机 · 不记录");
+  });
+
+  it("writes 「逐段记录从 … 开始」 just after the start when the stretch before it is too narrow", () => {
+    // 00:00–00:20 before per-segment collection: 14px of a 1000px day.
+    const day = buildDay({
+      status: "collection_started",
+      collectionStartedAt: utc(0, 20),
+      segments: [{ start: utc(0, 20), end: utc(2), key: "app:editor", reason: "tracker_started" }],
+      running: [{ key: "app:editor", run: [[utc(0), utc(2)]], windows: [[utc(0), utc(2)]] }],
+    });
+    const { container } = setup({ day, playhead: utc(1) });
+    const note = container.querySelector<HTMLElement>(".tl-blank-note");
+    expect(note?.textContent).toMatch(/^逐段记录从 \d\d:\d\d 开始$/);
+    expect(Number.parseFloat(note!.style.left)).toBeCloseTo((20 / 1440) * PLOT_WIDTH, 5);
+    // Over the pills: after them in the band.
+    expect(note!.parentElement!.lastElementChild).toBe(note);
+    expect([...container.querySelectorAll(".tl-blank")].map((node) => node.textContent)).not.toContainEqual(expect.stringMatching(/^逐段记录/));
+  });
+
+  it("dims and quiets the pills without building the band again", () => {
+    const { container, rerender, props } = setup({ view: { start: at(9), end: at(11) } });
+    const before = tiles(container);
+    icons.renders = 0;
+    rerender(<TimelineTrack {...props} />);
+    const plain = icons.renders;
+    icons.renders = 0;
+    rerender(<TimelineTrack {...props} hoverKey="app:editor" />);
+    expect(icons.renders).toBe(plain);
+    rerender(<TimelineTrack {...props} spotlightKey="app:browser" />);
+    expect(icons.renders).toBe(plain * 2);
+    expect(tiles(container)).toEqual(before);
+    expect(tiles(container).map((tile) => tile.classList.contains("is-dim"))).toEqual([true, false, false]);
+  });
+});
+
+describe("TimelineTrack ruler and hover", () => {
+  it("hides the label under the playhead's pill without building the ruler again", () => {
+    const { container, rerender, props } = setup({ playhead: at(9, 30) });
+    const label = (text: string) => [...container.querySelectorAll<HTMLElement>(".tl-track-ruler .tl-tick em")].find((node) => node.textContent === text)!;
+    expect(label("10:00")).toHaveAttribute("data-yield");
+    expect(label("14:00")).not.toHaveAttribute("data-yield");
+    const ruler = container.querySelector(".tl-track-ruler")!;
+    const changes: MutationRecord[] = [];
+    const observer = new MutationObserver((records) => changes.push(...records));
+    observer.observe(ruler, { childList: true, subtree: true });
+    rerender(<TimelineTrack {...props} playhead={at(14, 10)} />);
+    changes.push(...observer.takeRecords());
+    observer.disconnect();
+    expect(changes).toEqual([]);
+    expect(label("10:00")).not.toHaveAttribute("data-yield");
+    expect(label("14:00")).toHaveAttribute("data-yield");
+  });
+
+  it("reads the band's box once per wheel gesture, not on every tick", () => {
+    function Stateful() {
+      const [view, setView] = useState<Viewport>({ start: at(8), end: at(12) });
+      return <TimelineTrack day={fixture()} view={view} onViewChange={setView} playhead={at(9, 30)} onPlayheadChange={() => {}} />;
+    }
+    const { container } = render(<Stateful />);
+    const root = container.querySelector<HTMLElement>(".tl-track")!;
+    const band = container.querySelector(".tl-track-band")!;
+    const boxes = HTMLElement.prototype.getBoundingClientRect as unknown as ReturnType<typeof vi.fn>;
+    boxes.mockClear();
+    for (let tick = 0; tick < 8; tick += 1) {
+      fireEvent.wheel(root, { deltaY: 10, clientX: 500, clientY: 60 });
+      fireEvent.pointerMove(root, { clientX: 500 + tick, clientY: 60 });
+    }
+    expect(root).toHaveAttribute("data-gesture", "wheel");
+    const reads = boxes.mock.contexts.filter((node) => node === band);
+    // One by the wheel, one by the hover's first move; the rest of the gesture reuses them.
+    expect(reads).toHaveLength(2);
+  });
+
+  it("writes 24:00 at the day's end on the crosshair's chip, as the ruler does", () => {
+    const { container, root } = setup();
+    fireEvent.pointerMove(root, { clientX: PLOT_WIDTH, clientY: 300 });
+    expect(container.querySelector(".tl-cross em")).toHaveTextContent(/^24:00$/);
+  });
+
+  it("writes the seconds close in, and 24:00:00 at the day's end", () => {
+    const { container, root } = setup({ view: { start: at(23), end: DAY_END } });
+    fireEvent.pointerMove(root, { clientX: PLOT_WIDTH, clientY: 300 });
+    expect(container.querySelector(".tl-cross em")).toHaveTextContent(/^24:00:00$/);
+    // Coming in again, the crosshair is at the pointer at once.
+    fireEvent.pointerLeave(root);
+    fireEvent.pointerMove(root, { clientX: 500, clientY: 300 });
+    expect(container.querySelector(".tl-cross em")).toHaveTextContent(/^23:30:00$/);
+  });
+
+  it("keeps the bright ruler inside the plot, so the page never scrolls sideways under it", () => {
+    const { container, root } = setup();
+    const clip = container.querySelector(".tl-lens-clip")!;
+    expect(clip.querySelector(".tl-lens")).not.toBeNull();
+    const rule = parseRules(trackCss).rules.find((item) => item.selector === ".tl-lens-clip")!.declarations;
+    expect(rule).toMatchObject({ overflow: "hidden", left: "-6px", right: "-6px" });
+    fireEvent.pointerMove(root, { clientX: PLOT_WIDTH, clientY: 300 });
+    // The lens is centred on the pointer, inside the clip that starts 6px before the plot.
+    expect(container.querySelector<HTMLElement>(".tl-lens")!.style.transform).toBe(`translate3d(${(PLOT_WIDTH - 120 + 6).toFixed(2)}px, 0, 0)`);
+  });
+});
+
+describe("TimelineTrack 自动", () => {
+  it("puts a chip for the lone early stretch 自动 left out at the start of the axis, which opens the whole day", () => {
+    const onWholeDay = vi.fn();
+    setup({ day: fixture({ early: true }), view: { start: at(8, 30), end: at(12, 30) }, auto: true, onWholeDay });
+    const chip = screen.getByRole("button", { name: "显示全天" });
+    expect(chip).toHaveClass("is-before");
+    expect(chip).toHaveTextContent("00:05–00:35");
+    fireEvent.click(chip);
+    expect(onWholeDay).toHaveBeenCalledTimes(1);
+  });
+
+  it("has no chip outside 自动", () => {
+    setup({ day: fixture({ early: true }), view: { start: at(8, 30), end: at(12, 30) } });
+    expect(screen.queryByRole("button", { name: "显示全天" })).toBeNull();
+  });
+});
+
+describe("TimelineTrack playhead, 此刻 and 这一刻", () => {
+  it("draws the 此刻 line only today, and lights the playhead's pill when it is at 此刻", () => {
+    const today = setup({ day: fixture({ generatedAt: at(15) }), playhead: at(12) });
+    expect(today.container.querySelector(".tl-track-now")).not.toBeNull();
+    today.rerender(<TimelineTrack {...today.props} playhead={at(15)} />);
+    expect(today.container.querySelector(".tl-track-playhead.is-now .lamp.is-lit")).not.toBeNull();
+    today.unmount();
     const past = setup();
     expect(past.container.querySelector(".tl-track-now")).toBeNull();
   });
 
-  it("places the dock slot in the 这一刻 row", () => {
-    const day = fixture();
-    render(
-      <TimelineTrack
-        day={day}
-        view={fullDayView(day)}
-        playhead={at(9)}
-        onViewChange={() => {}}
-        onPlayheadChange={() => {}}
-        dock={<div>坞</div>}
-      />,
-    );
-    expect(screen.getByText("坞").closest(".tl-track-dock")).not.toBeNull();
+  it("labels the playhead to the second close in and to the minute from afar", () => {
+    const { container, rerender, props } = setup({ playhead: at(9, 30, 15) });
+    expect(container.querySelector(".tl-track-playhead em")).toHaveTextContent("09:30");
+    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(10) }} />);
+    expect(container.querySelector(".tl-track-playhead em")).toHaveTextContent("09:30:15");
+  });
+
+  it("places the 这一刻 card in its row", () => {
+    const { container } = setup({ playhead: at(10, 15) });
+    expect(container.querySelector(".tl-track-dock .tl-dock .tl-dock-name")).toHaveTextContent("浏览器");
   });
 });
 
-describe("TimelineTrack drawing", () => {
-  it("skips drawing without a 2D context and does not throw on input", () => {
-    const { plot, slider } = setup();
-    expect(getContext).toHaveBeenCalled();
-    expect(() => {
-      fireEvent.pointerMove(plot, { clientX: 300, clientY: 100 });
-      fireEvent.wheel(plot, { deltaY: 100, clientX: 300, clientY: 100 });
-      fireEvent.keyDown(slider, { key: "+" });
-    }).not.toThrow();
+describe("TimelineTrack lanes", () => {
+  it("hands the lanes the plot: its left edge, width, scale and the 视窗", () => {
+    const view = { start: at(8), end: at(12) };
+    setup({ view, spotlightKey: "app:browser", hoverKey: "app:editor", durationFormat: "hours_minutes" });
+    const props = lanes.last!;
+    expect(props.plotLeft).toBe(176);
+    expect(props.width).toBe(PLOT_WIDTH);
+    expect(props.view).toEqual(view);
+    expect(props.scale(at(8))).toBe(0);
+    expect(props.scale(at(10))).toBe(PLOT_WIDTH / 2);
+    expect(props.t).toBe(at(9, 30));
+    expect(props.spot).toBe("app:browser");
+    expect(props.hoverKey).toBe("app:editor");
+    expect(props.count).toBe(5);
+    expect(props.durationFormat).toBe("hours_minutes");
   });
 
-  it("leaves an afterglow behind a moving playhead", () => {
-    const animate = vi.fn(() => ({ cancel: vi.fn(), addEventListener: vi.fn() }));
-    (Element.prototype as unknown as { animate: unknown }).animate = animate;
-    const { rerender, props } = setup();
-    rerender(<TimelineTrack {...props} playhead={at(12)} />);
-    expect(animate).toHaveBeenCalled();
+  it("passes the lanes' hover, spotlight and seeks on to the page", () => {
+    const onHoverKey = vi.fn();
+    const onSpotlight = vi.fn();
+    const { onPlayheadChange } = setup({ day: fixture({ generatedAt: at(15) }), onHoverKey, onSpotlight });
+    act(() => {
+      lanes.last!.onHover("app:editor");
+      lanes.last!.onSpot("app:browser");
+      lanes.last!.onSeek(at(16));
+    });
+    expect(onHoverKey).toHaveBeenLastCalledWith("app:editor");
+    expect(onSpotlight).toHaveBeenLastCalledWith("app:browser");
+    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(15));
   });
 
-  it("draws the afterglow's tail from where the playhead was about 300ms ago", () => {
+  it("drops a spotlight on a software the day does not have", () => {
+    setup({ spotlightKey: "app:gone" });
+    expect(lanes.last!.spot).toBeNull();
+  });
+});
+
+describe("TimelineTrack motion", () => {
+  it("lets a new 视窗 from outside settle in, but not one moved by a drag or the arrows", () => {
     const animate = mockAnimate();
-    const now = vi.spyOn(performance, "now").mockReturnValue(1000);
-    const { rerender, props, container } = setup({ view: { start: at(9), end: at(13) } });
-    const trail = container.querySelector<HTMLElement>(".tl-track-trail")!;
-    const x = (t: number) => ((t - at(9)) / (4 * HOUR)) * PLOT_WIDTH;
-    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(13) }} playhead={at(10)} />);
-    now.mockReturnValue(1100);
-    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(13) }} playhead={at(10, 30)} />);
-    expect(trail.style.transform).toBe(`translateX(${x(at(9, 30))}px)`);
-    expect(trail.style.width).toBe(`${x(at(10, 30)) - x(at(9, 30))}px`);
-    // A pause longer than the afterglow: the tail starts again from the last position.
-    now.mockReturnValue(1600);
-    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(13) }} playhead={at(11)} />);
-    expect(trail.style.transform).toBe(`translateX(${x(at(10, 30))}px)`);
-    expect(animate).toHaveBeenCalledTimes(3);
-  });
+    const { rerender, props, hit } = setup({ view: { start: at(8), end: at(12) } });
+    expect(animate).not.toHaveBeenCalled();
+    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(10) }} />);
+    const options = animate.mock.calls.map((call) => (call as unknown[])[1] as KeyframeAnimationOptions);
+    expect(options).toHaveLength(4);
+    expect(options.every((option) => option.duration === 320)).toBe(true);
 
-  it("does not leave an afterglow when the date changes", () => {
-    const animate = mockAnimate();
-    const { rerender, props } = setup();
-    const otherDay = { ...props.day, date: "2026-11-26" };
-    rerender(<TimelineTrack {...props} day={otherDay} playhead={at(12)} />);
+    animate.mockClear();
+    fireEvent.pointerDown(hit, { clientX: 500, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 400, clientY: 100, buttons: 1, pointerId: 1 });
+    rerender(<TimelineTrack {...props} view={lastView(props.onViewChange as ReturnType<typeof vi.fn>)} />);
+    fireEvent.pointerUp(hit, { clientX: 400, clientY: 100, pointerId: 1 });
     expect(animate).not.toHaveBeenCalled();
   });
 
-  it("springs the lanes that join when the span drops to 8 hours", () => {
+  it("does not animate a new 视窗 under reduced motion", () => {
+    document.documentElement.dataset.motion = "reduced";
     const animate = mockAnimate();
-    const { rerender, props, container } = setup({ day: fixture({ extraLanes: 6 }) });
-    rerender(<TimelineTrack {...props} view={{ start: at(6), end: at(14) }} />);
-    const labels = [...container.querySelectorAll(".tl-lane-label")];
-    expect(labels).toHaveLength(8);
-    const sprung = animate.mock.contexts as unknown as Element[];
-    expect(sprung).toEqual(labels.slice(6));
-    const options = animate.mock.calls.map((call) => (call as unknown[])[1] as KeyframeAnimationOptions);
-    expect(options.map((option) => [option.duration, option.delay])).toEqual([
-      [320, 0],
-      [320, 40],
-    ]);
+    const { rerender, props } = setup({ view: { start: at(8), end: at(12) } });
+    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(10) }} />);
+    expect(animate).not.toHaveBeenCalled();
   });
 
-  it("writes 「逐段记录从 … 开始」 just after the start when the stretch before it is too narrow", async () => {
-    const { ctx, texts } = fakeContext();
-    getContext.mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
-    vi.stubGlobal("Path2D", FakePath);
-    setup({ day: fixture({ status: "collection_started", collectionStartedAt: at(0, 20) }) });
-    // Text is drawn once the fonts are ready.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
-    const note = texts.find((entry) => entry.text === "逐段记录从 00:20 开始");
-    expect(note?.x).toBeCloseTo((20 / 1440) * PLOT_WIDTH + 6, 5);
+  it("slides the playhead and the card only when nothing is being dragged", () => {
+    const rules = parseRules(trackCss).rules;
+    const slide = rules.find((rule) => rule.selector.startsWith(".tl-track.is-live:not([data-gesture])"));
+    expect(slide?.declarations.transition).toBe("transform var(--slide) var(--ease)");
+    expect(rules.find((rule) => rule.selectors.includes(".tl-track"))?.declarations["--slide"]).toBe("calc(340ms * var(--motion-scale))");
   });
-
-  it("dims a software outside the spotlight to .25 in the dark theme's focus band, painted once", () => {
-    const { ctx, rects } = fakeContext();
-    getContext.mockReturnValue(ctx as unknown as CanvasRenderingContext2D);
-    vi.stubGlobal("Path2D", FakePath);
-    // The dark theme's identity-colour glow is on.
-    const realStyle = window.getComputedStyle.bind(window);
-    vi.spyOn(window, "getComputedStyle").mockImplementation((element) => {
-      const style = realStyle(element);
-      return new Proxy(style, {
-        get: (target, prop) =>
-          prop === "getPropertyValue"
-            ? (name: string) => (name === "--mix-glow" ? "40%" : target.getPropertyValue(name))
-            : Reflect.get(target, prop),
-      });
-    });
-    setup({ spotlightKey: "app:browser" });
-    const editorBand = (9 / 24) * PLOT_WIDTH;
-    const fills = rects.filter((rect) => rect.y === 34 && Math.abs(rect.x - editorBand) < 1);
-    expect(fills.map((rect) => rect.alpha)).toEqual([0.25]);
-  });
-
-  const reducedWays: [string, () => void][] = [
-    ["减少动画 (data-motion)", () => (document.documentElement.dataset.motion = "reduced")],
-    [
-      "the system setting (prefers-reduced-motion)",
-      () => {
-        window.matchMedia = vi.fn((query: string) => ({
-          matches: query === "(prefers-reduced-motion: reduce)",
-          media: query,
-          onchange: null,
-          addEventListener: vi.fn(),
-          removeEventListener: vi.fn(),
-          addListener: vi.fn(),
-          removeListener: vi.fn(),
-          dispatchEvent: vi.fn(),
-        })) as unknown as typeof window.matchMedia;
-      },
-    ],
-  ];
-
-  for (const [way, reduce] of reducedWays) {
-    it(`under reduced motion by ${way} nothing animates or eases: lanes and playhead land at once`, async () => {
-      reduce();
-      const animate = mockAnimate();
-      const { rerender, props, container, plot } = setup({ day: fixture({ extraLanes: 6 }) });
-      fireEvent.pointerMove(plot, { clientX: 300, clientY: 100 });
-      rerender(<TimelineTrack {...props} playhead={at(12)} />);
-      const zoomed = { start: at(8), end: at(16) };
-      rerender(<TimelineTrack {...props} playhead={at(12)} view={zoomed} />);
-      await act(async () => {
-        await new Promise((resolve) => setTimeout(resolve, 0));
-      });
-      expect(container.querySelectorAll(".tl-lane-label")).toHaveLength(8);
-      expect(animate).not.toHaveBeenCalled();
-      const playhead = container.querySelector<HTMLElement>(".tl-track-playhead")!;
-      expect(playhead.style.transform).toBe(`translateX(${PLOT_WIDTH / 2}px)`);
-    });
-  }
 });
 
-function mockAnimate() {
-  const animate = vi.fn(function (this: Element) {
-    return { cancel: vi.fn(), addEventListener: vi.fn() };
-  });
-  (Element.prototype as unknown as { animate: unknown }).animate = animate;
-  return animate;
-}
-
-class FakePath {
-  rects: [number, number, number][] = [];
-  rect(x: number, y: number, w: number) {
-    this.rects.push([x, y, w]);
+// The ?stress-sized day: 5000 segments. A drag or a wheel tick re-renders the track with the new 视窗; the band is
+// not laid out again (its nodes stay and are only moved), so a step stays cheap.
+describe("TimelineTrack on a 5000-segment day", () => {
+  function Stateful({ day, onStep }: { day: TimelineDay; onStep: () => void }) {
+    const [view, setView] = useState<Viewport>({ start: T0 + 6 * HOUR, end: T0 + 18 * HOUR });
+    const [playhead, setPlayhead] = useState(T0 + 12 * HOUR);
+    return (
+      <TimelineTrack
+        day={day}
+        view={view}
+        onViewChange={(next) => {
+          setView(next);
+          onStep();
+        }}
+        playhead={playhead}
+        onPlayheadChange={setPlayhead}
+      />
+    );
   }
-  moveTo() {}
-  lineTo() {}
-}
 
-/** A 2D context that records the last paint's texts and filled rectangles and paths (x, y, alpha); 7px per character. */
-function fakeContext() {
-  const texts: { text: string; x: number; alpha: number }[] = [];
-  const rects: { x: number; y: number; w: number; alpha: number }[] = [];
-  const state: Record<string, unknown> = { globalAlpha: 1, font: "", fillStyle: "#000000" };
-  const ctx = new Proxy(state, {
-    get(target, prop: string) {
-      if (prop in target) return target[prop];
-      if (prop === "measureText") return (text: string) => ({ width: text.length * 7 });
-      if (prop === "fillText") {
-        return (text: string, x: number) => texts.push({ text, x, alpha: target.globalAlpha as number });
-      }
-      // Each paint starts by clearing: keep the last paint's texts and rectangles only.
-      if (prop === "clearRect") {
-        return () => {
-          texts.length = 0;
-          rects.length = 0;
-        };
-      }
-      if (prop === "fill") {
-        return (path?: FakePath) =>
-          path?.rects?.forEach(([x, y, w]) => rects.push({ x, y, w, alpha: target.globalAlpha as number }));
-      }
-      if (prop === "fillRect") {
-        return (x: number, y: number, w: number) => rects.push({ x, y, w, alpha: target.globalAlpha as number });
-      }
-      return () => {};
-    },
-    set(target, prop: string, value) {
-      target[prop] = value;
-      return true;
-    },
+  it("keeps a drag step and a wheel step to moving the laid-out band", () => {
+    const day = buildDay(stressSpec());
+    const { container } = render(<Stateful day={day} onStep={() => {}} />);
+    const hit = container.querySelector<HTMLElement>(".tl-track-hit")!;
+    const first = container.querySelector(".tl-pill");
+    expect(first).not.toBeNull();
+    const pan = () => container.querySelector<HTMLElement>(".tl-track-band .tl-track-pan")!;
+
+    // Drag: the first step lays the band out once for the drag (a 视窗 more on each side); every later step only
+    // moves it.
+    fireEvent.pointerDown(hit, { clientX: 500, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    const layoutBegin = performance.now();
+    fireEvent.pointerMove(hit, { clientX: 495, clientY: 100, buttons: 1, pointerId: 1 });
+    const layoutTime = performance.now() - layoutBegin;
+    const laid = container.querySelector(".tl-pill");
+    const dragTimes: number[] = [];
+    for (let step = 1; step <= 40; step += 1) {
+      const begin = performance.now();
+      fireEvent.pointerMove(hit, { clientX: 495 - step * 4, clientY: 100, buttons: 1, pointerId: 1 });
+      dragTimes.push(performance.now() - begin);
+    }
+    expect(container.querySelector(".tl-pill")).toBe(laid);
+    expect(pan().style.transform).toMatch(/^translate3d\(-\d+(\.\d+)?px, 0, 0\) scaleX\(1\.00000\)$/);
+    fireEvent.pointerUp(hit, { clientX: 335, clientY: 100, pointerId: 1 });
+    // At rest the band is laid out for the 视窗 again, unmoved.
+    expect(pan().style.transform).toBe("");
+
+    const wheelTimes: number[] = [];
+    fireEvent.wheel(hit, { deltaY: 20, clientX: 500, clientY: 100 });
+    const zoomed = container.querySelector(".tl-pill");
+    for (let step = 0; step < 20; step += 1) {
+      const begin = performance.now();
+      fireEvent.wheel(hit, { deltaY: 10, clientX: 500, clientY: 100 });
+      wheelTimes.push(performance.now() - begin);
+    }
+    expect(container.querySelector(".tl-pill")).toBe(zoomed);
+    expect(pan().style.transform).toMatch(/scaleX\(/);
+
+    const median = (times: number[]) => times.slice().sort((a, b) => a - b)[Math.floor(times.length / 2)];
+    // jsdom is several times slower than the app's WebView; the step is reported, and has to stay well inside a frame.
+    console.log(`stress day: laying out ${layoutTime.toFixed(2)} ms, drag step median ${median(dragTimes).toFixed(2)} ms, wheel step median ${median(wheelTimes).toFixed(2)} ms (jsdom)`);
+    expect(median(dragTimes)).toBeLessThan(16);
+    expect(median(wheelTimes)).toBeLessThan(16);
   });
-  return { ctx, texts, rects };
-}
+});
+
+// The close-in tiles print the name in a fixed dark ink. In the dark theme a tile is 74% of its colour over the
+// dark glass, and the darker half of the palette's tones fell under 4.5:1 there: a tile is never darker than
+// --tl-tile-floor (OKLCH lightness), checked here over the palettes of days of every size.
+describe("TimelineTrack tile names on every palette colour", () => {
+  const rules = parseRules(trackCss).rules;
+  const face = rules.find((rule) => rule.atRules.length === 0 && rule.selector === ".tl-tile .tl-face")!.declarations;
+  const floor = Number(rules.find((rule) => rule.selectors.includes(".tl-track"))!.declarations["--tl-tile-floor"]);
+
+  const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const toGamma = (c: number) => {
+    const v = Math.min(1, Math.max(0, c));
+    return v <= 0.0031308 ? 12.92 * v : 1.055 * v ** (1 / 2.4) - 0.055;
+  };
+  /** OKLab → sRGB (0..1 per channel, clipped to the gamut like the browser). */
+  function oklabToSrgb(L: number, a: number, b: number): [number, number, number] {
+    const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+    const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+    const s3 = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+    return [
+      toGamma(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s3),
+      toGamma(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s3),
+      toGamma(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s3),
+    ];
+  }
+  function srgbToOklab([r, g, b]: [number, number, number]): [number, number, number] {
+    const [R, G, B] = [r, g, b].map(toLinear);
+    const l = Math.cbrt(0.4122214708 * R + 0.5363325363 * G + 0.0514459929 * B);
+    const m = Math.cbrt(0.2119034982 * R + 0.6806995451 * G + 0.1073969566 * B);
+    const s3 = Math.cbrt(0.0883024619 * R + 0.2817188376 * G + 0.6299787005 * B);
+    return [
+      0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s3,
+      1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s3,
+      0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s3,
+    ];
+  }
+  function oklch(text: string): [number, number, number] {
+    const [L, C, H] = /^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/.exec(text)!.slice(1).map(Number);
+    return oklabToSrgb(L, C * Math.cos((H * Math.PI) / 180), C * Math.sin((H * Math.PI) / 180));
+  }
+  const rgba = ([r, g, b]: [number, number, number]): Rgba => ({ r: r * 255, g: g * 255, b: b * 255, a: 1 });
+
+  /** The tile's face as the rule draws it: color-mix in sRGB, then the lightness floor. */
+  function tileFace(theme: Theme, colour: string): Rgba {
+    const share = Number.parseFloat(token(theme, "--tl-tile-mix")) / 100;
+    const glass = parseColor(token(theme, "--glass-solid"));
+    const swatch = oklch(colour);
+    const mixed: [number, number, number] = [
+      swatch[0] * share + (glass.r / 255) * (1 - share),
+      swatch[1] * share + (glass.g / 255) * (1 - share),
+      swatch[2] * share + (glass.b / 255) * (1 - share),
+    ];
+    const [L, a, b] = srgbToOklab(mixed);
+    return rgba(oklabToSrgb(Math.max(L, floor), a, b));
+  }
+
+  /** A day of `count` software that had the 专注, the first the most (the palette spreads hues by share). */
+  function dayOf(count: number): TimelineDay {
+    const segments: SegmentSpec[] = [];
+    let start = T0 + 6 * UTC_HOUR;
+    for (let index = 0; index < count; index += 1) {
+      const end = start + Math.round((3 * UTC_HOUR) / (index + 1));
+      segments.push({ start, end, key: `app:s${index}` });
+      start = end;
+    }
+    return buildDay({ segments, running: segments.map((row) => ({ key: row.key!, run: [[row.start, row.end]], windows: [[row.start, row.end]] })) });
+  }
+
+  it("draws the face from the theme's tile share, floored, with the fixed dark ink", () => {
+    expect(face["background-color"]).toBe(
+      "oklch(from color-mix(in srgb, var(--tl-c) var(--tl-tile-mix), var(--glass-solid)) max(l, var(--tl-tile-floor)) c h)",
+    );
+    expect(face.color).toBe("#111317");
+    expect(floor).toBeGreaterThan(0);
+  });
+
+  it.each(["light", "dark"] as Theme[])("keeps every name at 4.5:1 or more in the %s theme", (theme) => {
+    const ink = parseColor(face.color);
+    const days = [fixture(), buildDay(stressSpec(800)), ...[2, 5, 9, 16, 24, 36].map(dayOf)];
+    let worst = Infinity;
+    let checked = 0;
+    for (const day of days) {
+      for (const [name, colour] of Object.entries(paletteProperties(day)[theme])) {
+        const ratio = contrast(ink, tileFace(theme, colour));
+        checked += 1;
+        worst = Math.min(worst, ratio);
+        expect(ratio, `${theme} ${name} ${colour}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    expect(checked).toBeGreaterThan(100);
+    expect(worst).toBeGreaterThan(4.5);
+  });
+});
