@@ -242,19 +242,25 @@ export function TimelinePage({
 
   // ---- The way between the two views -------------------------------------------------------------------------
 
-  // The train's wave textures are made while the browser is idle, one per idle period, not on the first press of
-  // 回放.
+  // The train's wave textures are made while the browser is idle, a slice per idle period (each encoding waited
+  // for), not on the first press of 回放.
   const hasDay = shown !== null;
   useEffect(() => {
     if (!hasDay || motionReduced() || typeof window.requestIdleCallback !== "function") return undefined;
     let idle = 0;
+    let alive = true;
     const next = () => {
-      idle = window.requestIdleCallback(() => {
-        if (!prepareMorph()) next();
+      idle = window.requestIdleCallback((deadline) => {
+        const step = prepareMorph(() => deadline.timeRemaining());
+        if (step === false) next();
+        else if (step !== true) void step.then(() => alive && next());
       });
     };
     next();
-    return () => window.cancelIdleCallback(idle);
+    return () => {
+      alive = false;
+      window.cancelIdleCallback(idle);
+    };
   }, [hasDay]);
 
   const transitStage = stage === "opening" || stage === "closing";

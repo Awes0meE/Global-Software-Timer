@@ -24,6 +24,7 @@ import {
   trackPath,
   waveField,
   waveHalf,
+  waveRows,
   waveScale,
   waveSources,
   type MorphBar,
@@ -315,6 +316,12 @@ describe("the wave", () => {
       const at = (y * 64 + x) * 2;
       expect(Math.hypot(field[at], field[at + 1])).toBeLessThan(1e-3);
     }
+  });
+
+  it("is the same texture when it is made a few rows at a time", () => {
+    const sliced = new Float32Array(64 * 64 * 2);
+    for (let from = 0; from < 64; from += 7) waveRows(sliced, 64, from, from + 7);
+    expect(Array.from(sliced)).toEqual(Array.from(field));
   });
 
   it("rises at once and dies away, always less than a front is wide", () => {

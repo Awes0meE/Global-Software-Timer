@@ -57,6 +57,10 @@
 
 .tl-track-clip {
   clip-path: inset(-24px -6px);
+  /* The same clip for the page's scrolling: laid out a 视窗 wider on each side during a drag or the wheel, the layers
+     would otherwise widen the page's scrollable area on every frame and lay the whole page out again. */
+  overflow: clip;
+  overflow-clip-margin: 24px;
 }
 
 .tl-track-run .tl-track-clip {
@@ -74,8 +78,10 @@
   transform-origin: 0 0;
 }
 
-/* Their own layers while a drag or the wheel moves them, so a frame only composites; at rest they paint crisp. */
-.tl-track[data-gesture] .tl-track-pan {
+/* Their own layers while a drag or the wheel moves them, so a frame only composites; at rest they paint crisp. So
+   are the playhead and what rides it (the 这一刻 card above all: repainted where it moved, it cost a busy day's
+   drag several ms a frame) and the crosshair with its bright ruler. */
+.tl-track[data-gesture] :is(.tl-track-pan, .tl-track-playhead, .tl-track-dock, .tl-run-dot, .tl-cross, .tl-lens, .tl-lens > div) {
   will-change: transform;
 }
 

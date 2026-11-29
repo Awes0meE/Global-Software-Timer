@@ -97,6 +97,12 @@ const WHEEL_SETTLE_MS = 140;
 const SWAP_MS = 320;
 /** Laid out during a drag or the wheel, the band is moved and stretched until it is this much off. */
 const ZOOM_LIMITS = [0.6, 1.6] as const;
+/**
+ * How much more than the 视窗 is laid out on each side for a drag (a whole 视窗) and for the wheel (enough for the
+ * widest stretch, 1 / 0.6 of the 视窗, all to one side of the pointer): on a busy day each layout during the wheel
+ * costs about as much as it lays out.
+ */
+const REACH: Record<Gesture, number> = { drag: 1, wheel: 0.7 };
 /** A blank this wide carries its explanation inside it. */
 const BLANK_LABEL_MIN = 112;
 /** The 挂机 twill's pitch along the band, px: the lanes' (LaneStrip.tsx). */
@@ -133,8 +139,8 @@ function pickLayout(prev: Layout | null, day: TimelineDay, view: Viewport, width
       if (covers && zoom >= ZOOM_LIMITS[0] && zoom <= ZOOM_LIMITS[1] && isExact(prev.view) === isExact(view)) return prev;
     }
   }
-  const span = view.end - view.start;
-  const range = gesture === null ? view : { start: Math.max(day.dayStart, view.start - span), end: Math.min(day.dayEnd, view.end + span) };
+  const reach = gesture === null ? 0 : (view.end - view.start) * REACH[gesture];
+  const range = gesture === null ? view : { start: Math.max(day.dayStart, view.start - reach), end: Math.min(day.dayEnd, view.end + reach) };
   return { day, view, range, width, moving: gesture !== null, anchor };
 }
 
@@ -238,7 +244,9 @@ export function TimelineTrack({
   const exact = isExact(layout.view);
   const zoom = laidSpan / span;
   const pan = ((layout.view.start - view.start) / span) * width;
-  const moved = pan !== 0 || zoom !== 1;
+  // Laid out for a drag or the wheel, the layers keep their transform even where it is none: --tl-unzoom coming and
+  // going (a drag back through where it began) would work out the style of everything in them again, twice.
+  const moved = pan !== 0 || zoom !== 1 || layout.moving;
   const panStyle = useMemo(
     () =>
       moved
@@ -384,6 +392,15 @@ export function TimelineTrack({
     }
     // The 挂机 twill starts at the layout's anchor: every element says how far it is from there.
     const anchorX = laidX(layout.anchor);
+    // Keyed by time, not by laid-out px: a pill still there when the band is laid out again (a drag or the wheel
+    // reaching past what was laid out, or coming to rest) keeps its element and only moves.
+    const used = new Set<string>();
+    const markKey = (mark: Mark, index: number) => {
+      const base = `m-${mark.from}-${mark.id}`;
+      const unique = used.has(base) ? `${base}#${index}` : base;
+      used.add(unique);
+      return unique;
+    };
     marks.forEach((mark, index) => {
       const key = softwareKey(mark.id);
       const plain = isPlain(day, key) ? " is-plain" : "";
@@ -397,7 +414,7 @@ export function TimelineTrack({
         const w = own >= PILL_FLOOR ? own : cut ? PILL_FLOOR : Math.max(own, Math.min(PILL_FLOOR, next - 2 - mark.x0), 0);
         const left = own < PILL_FLOOR && cut ? mark.x1 - 1 - w : mark.x0 + 1;
         out.push(
-          <i key={`m-${mark.x0}`} data-mark={index} data-key={key ?? ""} className={`tl-pill${idle}${plain}`} style={{ ...tintStyle(day, key), ...laidAt(left - anchorX), left, width: w }}>
+          <i key={markKey(mark, index)} data-mark={index} data-key={key ?? ""} className={`tl-pill${idle}${plain}`} style={{ ...tintStyle(day, key), ...laidAt(left - anchorX), left, width: w }}>
             <span className="tl-face">
               {mark.parts.map((part) => (
                 <u key={part.x0} style={{ ...laidAt(mark.x0 + part.x0 - anchorX), left: mark.x0 + part.x0 - left, width: part.x1 - part.x0 }} />
@@ -422,7 +439,7 @@ export function TimelineTrack({
       const whole = fits && room >= labelWidth(text) + 150 ? (focusBandAt(day, middle, softwareKey(mark.id), mark.id === HIDDEN) ?? undefined) : undefined;
       out.push(
         <i
-          key={`m-${mark.x0}`}
+          key={markKey(mark, index)}
           data-mark={index}
           data-key={key ?? ""}
           className={`tl-tile${w < 36 ? " is-bare" : ""}${idle}${plain}`}
@@ -441,17 +458,17 @@ export function TimelineTrack({
       );
     });
     // 活跃: one underline under the pills, its pieces joined across gaps under 3px.
-    let last: { x0: number; x1: number } | null = null;
-    const bits: { x0: number; x1: number }[] = [];
+    let last: { from: number; x0: number; x1: number } | null = null;
+    const bits: { from: number; x0: number; x1: number }[] = [];
     for (const segment of day.activeSegments) {
       if (!segment.isActive || !inRange(segment)) continue;
       const piece = clipped(segment);
       const x0 = laidX(piece.start);
       const x1 = laidX(piece.end);
       if (last && x0 - last.x1 < 3) last.x1 = Math.max(last.x1, x1);
-      else bits.push((last = { x0, x1 }));
+      else bits.push((last = { from: piece.start, x0, x1 }));
     }
-    for (const bit of bits) out.push(<i key={`a-${bit.x0}`} className="tl-active" style={{ left: bit.x0, width: Math.max(bit.x1 - bit.x0, 3) }} />);
+    for (const bit of bits) out.push(<i key={`a-${bit.from}`} className="tl-active" style={{ left: bit.x0, width: Math.max(bit.x1 - bit.x0, 3) }} />);
     // A blank's note lies over the pills.
     out.push(...notes);
     return out;
@@ -928,6 +945,7 @@ export function TimelineTrack({
             onHoverKey={onHover}
             ruler={ruler}
             panStyle={panStyle}
+            moving={gesture.current !== null}
           />
         )}
         {showPlay && (

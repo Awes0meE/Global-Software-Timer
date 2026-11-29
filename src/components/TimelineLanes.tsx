@@ -47,6 +47,7 @@ import {
   type TimelineDay,
 } from "../timeline/model";
 import { colorProperty, dayList, swatch, type ThemeId } from "../timeline/palette";
+import { useFrameView } from "../timeline/useFrameView";
 import { edgeOf, glide, scrollBack, scrollerOf, type Glide } from "./foldGlide";
 import { LaneStrip, type LaneStripSeg, type LaneTier } from "./LaneStrip";
 import { SoftwareIcon } from "./SoftwareIcon";
@@ -319,10 +320,16 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
   const [open, setOpen] = useState<Open>(0);
 
   // ---- which software get a row, in the day's list order inside each group
-  // The ledger is worked out once per 视窗; the playhead only swaps one software in.
-  const ranked = useMemo(() => rankedKeys(day, view, spot, count), [day, view.start, view.end, spot, count]);
-  const picked = withHeld(day, view, t, ranked, count).join("\n");
-  const groups = useMemo(() => laneGroups(day, view, picked === "" ? [] : picked.split("\n")), [day, view.start, view.end, picked]);
+  // The ledger is worked out once per 视窗 the ledger counts (useFrameView: while a drag or the wheel keeps moving
+  // it, every MOVING_RECOUNT_MS), so the rows are always the ledger's; the playhead only swaps one software in. The
+  // strips themselves follow the live 视窗.
+  const counted = useFrameView(view, day);
+  const ranked = useMemo(() => rankedKeys(day, counted, spot, count), [day, counted.start, counted.end, spot, count]);
+  const picked = withHeld(day, counted, t, ranked, count).join("\n");
+  const groups = useMemo(
+    () => laneGroups(day, counted, picked === "" ? [] : picked.split("\n")),
+    [day, counted.start, counted.end, picked],
+  );
   const showWindows = open >= 1 && groups.window.length > 0;
   const keyTwo = groups.background.length > 0 && (open >= 1 || groups.window.length === 0);
   const showBackground = open === 2 && keyTwo;

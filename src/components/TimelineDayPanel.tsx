@@ -1,6 +1,7 @@
 import type { DurationFormat } from "../api";
 import type { Viewport } from "../timeline/geometry";
 import { isEmptyDay, windowRangeLabel, type TimelineDay } from "../timeline/model";
+import { useFrameView } from "../timeline/useFrameView";
 import { HelpPopover } from "./ActiveTimeHelpPopover";
 import { LaneLegend } from "./TimelineLanes";
 import { TimelineTrack } from "./TimelineTrack";
@@ -57,7 +58,10 @@ export function TimelineDayPanel({
 }: TimelineDayPanelProps) {
   const empty = isEmptyDay(day);
   const spot = spotlightKey !== null && day.software.has(spotlightKey) ? spotlightKey : null;
-  const whole = empty || view.end - view.start > WHOLE_SPAN_MS;
+  // The head says what the ledger counts (useFrameView): its range text changing on every frame of a drag laid the
+  // panel out again each time.
+  const counted = useFrameView(view, day);
+  const whole = empty || counted.end - counted.start > WHOLE_SPAN_MS;
   return (
     <section className="panel tl-day-panel" aria-labelledby="tl-day-title">
       <header className="panel-head">
@@ -67,7 +71,7 @@ export function TimelineDayPanel({
           <p>挂机：窗口在最前面，但 5 分钟以上没有键鼠操作。停手后的前 5 分钟仍算活跃。</p>
           <p>每 5 秒记一次，更短的切换记不下来。</p>
         </HelpPopover>
-        {whole ? null : <span className="panel-count">{windowRangeLabel(day, view.start, view.end)}</span>}
+        {whole ? null : <span className="panel-count">{windowRangeLabel(day, counted.start, counted.end)}</span>}
         <span className="tl-hidden-toggle">
           <span aria-hidden="true">包含隐藏软件</span>
           <button

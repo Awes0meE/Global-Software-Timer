@@ -47,6 +47,11 @@ export interface TrackHoverProps {
   ruler: ReactNode;
   /** How the laid-out ruler is moved during a drag or the wheel. */
   panStyle: CSSProperties | undefined;
+  /**
+   * A drag or the wheel is moving the 视窗: the page's hover stays as it is until it ends (quieting the rest of the
+   * page restyles every pill, lane and ledger row, which would cost frames in the middle of the gesture).
+   */
+  moving?: boolean;
 }
 
 /** The bright stretch of ruler around the pointer, px. */
@@ -163,6 +168,27 @@ export function TrackHover(props: TrackHoverProps) {
     state.frame = requestAnimationFrame(step);
   };
 
+  /**
+   * The page's hover follows the software under the pointer: another one (or none) clears what this track told
+   * it, and once the pointer rests on one it is told. Never during a drag or the wheel (see `moving`).
+   */
+  const follow = () => {
+    const state = motion.current;
+    const key = state.key;
+    window.clearTimeout(state.dwell);
+    if (live.current.moving || key === state.told) return;
+    if (state.told !== null) {
+      // Cleared only if the page still hovers it: the lanes or the ledger may have moved on.
+      if (live.current.hoverKey === state.told) live.current.onHoverKey(null);
+      state.told = null;
+    }
+    if (key === null) return;
+    state.dwell = window.setTimeout(() => {
+      state.told = key;
+      live.current.onHoverKey(key);
+    }, DWELL * motionScale());
+  };
+
   /** The pill under the pointer changes: lift it, show its card and, once the pointer rests, quiet the rest. */
   const setMark = (next: number) => {
     const state = motion.current;
@@ -179,18 +205,24 @@ export function TrackHover(props: TrackHoverProps) {
     const key = mark ? softwareKey(mark.id) : null;
     if (key === state.key) return;
     state.key = key;
-    window.clearTimeout(state.dwell);
-    if (state.told !== null) {
-      // Cleared only if the page still hovers it: the lanes or the ledger may have moved on.
-      if (live.current.hoverKey === state.told) live.current.onHoverKey(null);
-      state.told = null;
-    }
-    if (key === null) return;
-    state.dwell = window.setTimeout(() => {
-      state.told = key;
-      live.current.onHoverKey(key);
-    }, DWELL * motionScale());
+    follow();
   };
+
+  // A drag or the wheel lifts what this track told the page once, at its start (the pill it named is moving away),
+  // and tells nothing new while it lasts (a rest that was under way does not end in it); when the gesture ends the
+  // hover follows the pointer again.
+  const moving = props.moving === true;
+  useEffect(() => {
+    const state = motion.current;
+    if (moving) {
+      window.clearTimeout(state.dwell);
+      if (state.told !== null) {
+        if (live.current.hoverKey === state.told) live.current.onHoverKey(null);
+        state.told = null;
+      }
+    } else follow();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [moving]);
 
   const leave = () => {
     const state = motion.current;

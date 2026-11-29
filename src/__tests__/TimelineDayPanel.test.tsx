@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DurationFormat } from "../api";
 import { TimelineDayPanel } from "../components/TimelineDayPanel";
@@ -50,11 +50,13 @@ function setup({
 }
 
 describe("TimelineDayPanel head", () => {
-  it("is 全天轨迹 over more than 8 hours, 轨迹 with the 视窗's range closer in", () => {
+  it("is 全天轨迹 over more than 8 hours, 轨迹 with the 视窗's range closer in", async () => {
     const { rerender, props } = setup();
     expect(screen.getByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
     expect(document.querySelector(".tl-day-panel .panel-count")).toBeNull();
     rerender(<TimelineDayPanel {...props} view={{ start: at(9), end: at(15) }} />);
+    // The head says what the ledger counts: on the next frame (useFrameView).
+    await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
     expect(screen.getByRole("heading", { name: "轨迹" })).toBeInTheDocument();
     expect(document.querySelector(".tl-day-panel .panel-count")).toHaveTextContent("09:00 – 15:00");
   });

@@ -8,8 +8,8 @@ import {
   WAVE_SIZE,
   morphPlan,
   phaseAt,
-  waveField,
   waveHalf,
+  waveRows,
   waveScale,
   waveSources,
   type MorphDirection,
@@ -116,36 +116,71 @@ const SVG_NS = "http://www.w3.org/2000/svg";
 type SheetKind = "none" | "x" | "y";
 const SHEET_KINDS: readonly SheetKind[] = ["none", "x", "y"];
 const sheetCache: Partial<Record<SheetKind, string>> = {};
-let sheetField: Float32Array | null = null;
-let sheetCanvas: { canvas: HTMLCanvasElement; made: CanvasRenderingContext2D } | null = null;
+/** Rows of the texture worked out or filled between two looks at the idle time left. */
+const SLICE_ROWS = 16;
+/** An idle slice stops with this much of the idle period left, ms. */
+const SLICE_SLACK = 2;
 
+/**
+ * Making the textures ahead of time: the push (waveRows) a few rows at a time, then each texture's picture a few
+ * rows at a time, then its PNG, encoded without holding up the page (toBlob, read back as a data URL; a synchronous
+ * toDataURL took about half a second on its own in the first measurement).
+ */
+const making = {
+  field: null as Float32Array | null,
+  fieldRows: 0,
+  paper: null as { canvas: HTMLCanvasElement; made: CanvasRenderingContext2D } | null,
+  kind: null as SheetKind | null,
+  image: null as ImageData | null,
+  imageRows: 0,
+  encoding: null as Promise<void> | null,
+  failed: false,
+};
+
+function paperOf(): { canvas: HTMLCanvasElement; made: CanvasRenderingContext2D } | null {
+  if (!making.paper) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = WAVE_SIZE;
+    // Kept in memory, not on the graphics card: only written and encoded, and reading a card's canvas back for the
+    // PNG held the page for tens of ms (over a second the first time, in the measurement's software rendering).
+    const made = canvas.getContext("2d", { willReadFrequently: true });
+    if (!made) return null;
+    making.paper = { canvas, made };
+  }
+  return making.paper;
+}
+
+const fieldOf = () => (making.field ??= new Float32Array(WAVE_SIZE * WAVE_SIZE * 2));
+
+/** Rows `from`..`to` of texture `kind`'s picture, from the push. */
+function fillRows(image: ImageData, kind: SheetKind, from: number, to: number) {
+  const push = fieldOf();
+  const flipX = kind === "x";
+  const flipY = kind === "y";
+  for (let y = from; y < Math.min(to, WAVE_SIZE); y += 1) {
+    for (let x = 0; x < WAVE_SIZE; x += 1) {
+      const at = ((flipY ? WAVE_SIZE - 1 - y : y) * WAVE_SIZE + (flipX ? WAVE_SIZE - 1 - x : x)) * 2;
+      const to4 = (y * WAVE_SIZE + x) * 4;
+      image.data[to4] = Math.round(128 + 127 * push[at] * (flipX ? -1 : 1));
+      image.data[to4 + 1] = Math.round(128 + 127 * push[at + 1] * (flipY ? -1 : 1));
+      image.data[to4 + 2] = 128;
+      image.data[to4 + 3] = 255;
+    }
+  }
+}
+
+/** Texture `kind` at once (a 回放 pressed before the idle time made it). */
 function paintSheet(kind: SheetKind): string | null {
   const cached = sheetCache[kind];
   if (cached) return cached;
-  if (!sheetCanvas) {
-    const canvas = document.createElement("canvas");
-    canvas.width = canvas.height = WAVE_SIZE;
-    const made = canvas.getContext("2d");
-    if (!made) return null;
-    sheetCanvas = { canvas, made };
-  }
-  const { canvas, made } = sheetCanvas;
-  const push = (sheetField ??= waveField(WAVE_SIZE));
-  const flipX = kind === "x";
-  const flipY = kind === "y";
-  const image = made.createImageData(WAVE_SIZE, WAVE_SIZE);
-  for (let y = 0; y < WAVE_SIZE; y += 1) {
-    for (let x = 0; x < WAVE_SIZE; x += 1) {
-      const from = ((flipY ? WAVE_SIZE - 1 - y : y) * WAVE_SIZE + (flipX ? WAVE_SIZE - 1 - x : x)) * 2;
-      const at = (y * WAVE_SIZE + x) * 4;
-      image.data[at] = Math.round(128 + 127 * push[from] * (flipX ? -1 : 1));
-      image.data[at + 1] = Math.round(128 + 127 * push[from + 1] * (flipY ? -1 : 1));
-      image.data[at + 2] = 128;
-      image.data[at + 3] = 255;
-    }
-  }
-  made.putImageData(image, 0, 0);
-  const url = canvas.toDataURL("image/png");
+  const paper = paperOf();
+  if (!paper) return null;
+  waveRows(fieldOf(), WAVE_SIZE, making.fieldRows, WAVE_SIZE);
+  making.fieldRows = WAVE_SIZE;
+  const image = paper.made.createImageData(WAVE_SIZE, WAVE_SIZE);
+  fillRows(image, kind, 0, WAVE_SIZE);
+  paper.made.putImageData(image, 0, 0);
+  const url = paper.canvas.toDataURL("image/png");
   sheetCache[kind] = url;
   return url;
 }
@@ -157,15 +192,67 @@ function waveSheets(): Record<SheetKind, string> | null {
   return none && x && y ? { none, x, y } : null;
 }
 
+const allMade = () => SHEET_KINDS.every((kind) => sheetCache[kind] !== undefined);
+
 /**
- * Makes the wave's textures ahead of time (about 0.1 s of work in all, once per session), so the first 回放 does
- * not wait for them: one texture per call, the next one missing. True once they are all there (or cannot be made).
- * The page asks for it while the browser is idle, a call per idle period.
+ * Makes the wave's textures ahead of time, once per session, so the first 回放 does not wait for them. Each call
+ * does one slice of the work, stopping when `timeLeft()` (the idle period's, ms) runs low: true once they are all
+ * there (or cannot be made), false while there is more to do, or the encoding under way (call again once it ends).
+ * The page calls it while the browser is idle.
  */
-export function prepareMorph(): boolean {
-  const next = SHEET_KINDS.find((kind) => sheetCache[kind] === undefined);
-  if (next === undefined) return true;
-  return paintSheet(next) === null || SHEET_KINDS.every((kind) => sheetCache[kind] !== undefined);
+export function prepareMorph(timeLeft: () => number = () => Infinity): boolean | Promise<void> {
+  if (making.failed || allMade()) return true;
+  if (making.encoding) return making.encoding;
+  const low = () => timeLeft() < SLICE_SLACK;
+  const field = fieldOf();
+  while (making.fieldRows < WAVE_SIZE) {
+    waveRows(field, WAVE_SIZE, making.fieldRows, making.fieldRows + SLICE_ROWS);
+    making.fieldRows = Math.min(WAVE_SIZE, making.fieldRows + SLICE_ROWS);
+    if (low()) return false;
+  }
+  const kind = SHEET_KINDS.find((each) => sheetCache[each] === undefined) as SheetKind;
+  const paper = paperOf();
+  if (!paper) {
+    making.failed = true;
+    return true;
+  }
+  if (making.kind !== kind || !making.image) {
+    making.kind = kind;
+    making.image = paper.made.createImageData(WAVE_SIZE, WAVE_SIZE);
+    making.imageRows = 0;
+  }
+  while (making.imageRows < WAVE_SIZE) {
+    fillRows(making.image, kind, making.imageRows, making.imageRows + SLICE_ROWS * 2);
+    making.imageRows = Math.min(WAVE_SIZE, making.imageRows + SLICE_ROWS * 2);
+    if (low()) return false;
+  }
+  paper.made.putImageData(making.image, 0, 0);
+  making.kind = null;
+  making.image = null;
+  if (typeof paper.canvas.toBlob !== "function" || typeof FileReader !== "function") {
+    sheetCache[kind] ??= paper.canvas.toDataURL("image/png");
+    return allMade();
+  }
+  const encoding = new Promise<void>((resolve) => {
+    const done = (url: string | null) => {
+      if (url) sheetCache[kind] ??= url;
+      else making.failed = true;
+      making.encoding = null;
+      resolve();
+    };
+    paper.canvas.toBlob((blob) => {
+      if (!blob) {
+        done(null);
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => done(typeof reader.result === "string" ? reader.result : null);
+      reader.onerror = () => done(null);
+      reader.readAsDataURL(blob);
+    }, "image/png");
+  });
+  making.encoding = encoding;
+  return encoding;
 }
 
 let waveIds = 0;

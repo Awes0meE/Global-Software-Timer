@@ -606,7 +606,16 @@ export const WAVE_FRONTS: readonly { r: number; w: number; a: number; seed: numb
 /** The push of the wave texture, `size`² cells of (x, y), each −1..1: outward on one side of a front, in on the other. */
 export function waveField(size = WAVE_SIZE): Float32Array {
   const push = new Float32Array(size * size * 2);
-  for (let y = 0; y < size; y += 1) {
+  waveRows(push, size, 0, size);
+  return push;
+}
+
+/**
+ * Works out rows `from`..`to` (exclusive) of the wave texture into `push` (`size`² cells of (x, y)), as waveField
+ * does for all of them: the texture can be made a few rows at a time, while the browser is idle.
+ */
+export function waveRows(push: Float32Array, size: number, from: number, to: number): void {
+  for (let y = from; y < Math.min(to, size); y += 1) {
     for (let x = 0; x < size; x += 1) {
       const u = ((x + 0.5) / size) * 2 - 1;
       const v = ((y + 0.5) / size) * 2 - 1;
@@ -626,7 +635,6 @@ export function waveField(size = WAVE_SIZE): Float32Array {
       push[at + 1] = r > 1e-4 ? (sum * v) / r : 0;
     }
   }
-  return push;
 }
 
 /** Half the side of the wave texture's square at wave progress `k`, for a ring of radius `ringR` px. */

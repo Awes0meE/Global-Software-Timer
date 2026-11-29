@@ -86,6 +86,28 @@ describe("TimelineLedger table", () => {
     ]);
   });
 
+  // Task 7 measurement: on a busy day, laying the table out again every frame of a drag cost a large part of each
+  // frame under a 4× CPU throttle. While the view keeps moving it is counted at most every MOVING_RECOUNT_MS.
+  it("while the view keeps moving, counts it at most every 100 ms, and always counts where it stops", async () => {
+    const { rerender, props } = setup();
+    const shown = new Set<string>();
+    const began = performance.now();
+    let minute = 0;
+    while (performance.now() - began < 350) {
+      minute += 1;
+      rerender(<TimelineLedger {...props} view={{ start: at(9, minute), end: at(10, minute) }} />);
+      await nextFrame();
+      shown.add(screen.getByText(/^\d\d:\d\d – \d\d:\d\d$/).textContent ?? "");
+    }
+    const elapsed = performance.now() - began;
+    expect(minute).toBeGreaterThan(8);
+    expect(shown.size).toBeLessThanOrEqual(Math.ceil(elapsed / 100) + 1);
+    // It stops: the last view is counted.
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 150)));
+    await nextFrame();
+    expect(screen.getByText(`09:${String(minute).padStart(2, "0")} – 10:${String(minute).padStart(2, "0")}`)).toBeInTheDocument();
+  });
+
   it("counts a new day over its own view at once, not the day before's range", () => {
     const { rerender, props } = setup({ view: { start: at(10), end: at(10, 30) } });
     rerender(<TimelineLedger {...props} view={{ start: at(10), end: at(10, 30) }} />);
@@ -409,8 +431,9 @@ describe("TimelineLedger top five", () => {
     expect(shownKeys()).toEqual(manyKeys.slice(0, 3));
     expect(ledgerKey()).toBeNull();
     expect(screen.getByRole("button", { name: "app:s3" })).toHaveFocus();
-    // Wider again: the open state was kept, as for any other 视窗.
+    // Wider again (counted once the recount interval is over): the open state was kept, as for any other 视窗.
     rerender(<TimelineLedger {...props} />);
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 120)));
     await nextFrame();
     expect(shownKeys()).toEqual(manyKeys);
     expect(ledgerKey()).toHaveAccessibleName("收起");

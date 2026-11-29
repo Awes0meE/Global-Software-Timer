@@ -367,6 +367,88 @@ describe("TimelineTrack 专注 band", () => {
     expect(onHoverKey).not.toHaveBeenCalled();
   });
 
+  // Quieting the page restyles every pill, lane and ledger row: on a busy day that cost frames over 50 ms in the
+  // middle of a drag (task 7 measurement), so a drag or the wheel holds the page's hover as it is.
+  it("does not quiet the page during a drag or the wheel, and does after it once the pointer rests", async () => {
+    const onHoverKey = vi.fn();
+    function Stateful() {
+      const [view, setView] = useState<Viewport>({ start: at(9), end: at(11) });
+      return (
+        <TimelineTrack day={fixture()} view={view} onViewChange={setView} playhead={at(9, 30)} onPlayheadChange={() => {}} onHoverKey={onHoverKey} />
+      );
+    }
+    const { container } = render(<Stateful />);
+    const root = container.querySelector<HTMLElement>(".tl-track")!;
+    const hit = container.querySelector<HTMLElement>(".tl-track-hit")!;
+    const rest = (ms = 300) =>
+      act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, ms));
+      });
+    // The pointer comes to the 浏览器 stretch (10:00–10:30) and the drag starts before the rest is over.
+    fireEvent.pointerMove(root, { clientX: 625, clientY: 100 });
+    fireEvent.pointerDown(hit, { clientX: 625, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 631, clientY: 100, buttons: 1, pointerId: 1 });
+    expect(root).toHaveAttribute("data-gesture", "drag");
+    await rest();
+    fireEvent.pointerMove(hit, { clientX: 640, clientY: 100, buttons: 1, pointerId: 1 });
+    await rest();
+    expect(onHoverKey).not.toHaveBeenCalled();
+    // Let go: the pointer still rests on 浏览器, and after the rest the page hears of it.
+    fireEvent.pointerUp(hit, { clientX: 640, clientY: 100, pointerId: 1 });
+    expect(root).not.toHaveAttribute("data-gesture");
+    await rest();
+    expect(onHoverKey).toHaveBeenLastCalledWith("app:browser");
+    // The wheel holds it too: the pointer comes to 编辑器 and the wheel turns (a tick inside each settle time) for
+    // longer than the rest; nothing is told until it stops.
+    onHoverKey.mockClear();
+    fireEvent.pointerMove(root, { clientX: 300, clientY: 100 });
+    for (let tick = 0; tick < 4; tick += 1) {
+      fireEvent.wheel(root, { deltaY: -10, clientX: 300, clientY: 100 });
+      expect(root).toHaveAttribute("data-gesture", "wheel");
+      await rest(100);
+    }
+    expect(onHoverKey).not.toHaveBeenCalled();
+    // The wheel settles (its timer ends the gesture; the test renders that when the rest is over), then the rest.
+    await rest(200);
+    await rest(300);
+    expect(onHoverKey).toHaveBeenLastCalledWith("app:editor");
+  });
+
+  it("lifts the page's hover once when a drag starts, so the pill it named does not stay lit while it moves away", async () => {
+    let hoverKey: string | null = null;
+    const onHoverKey = vi.fn((key: string | null) => {
+      hoverKey = key;
+    });
+    function Stateful() {
+      const [view, setView] = useState<Viewport>({ start: at(9), end: at(11) });
+      return (
+        <TimelineTrack day={fixture()} view={view} onViewChange={setView} playhead={at(9, 30)} onPlayheadChange={() => {}} hoverKey={hoverKey} onHoverKey={onHoverKey} />
+      );
+    }
+    const { container } = render(<Stateful />);
+    const root = container.querySelector<HTMLElement>(".tl-track")!;
+    const hit = container.querySelector<HTMLElement>(".tl-track-hit")!;
+    // The pointer rests on 浏览器 and the page is told.
+    fireEvent.pointerMove(root, { clientX: 625, clientY: 100 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(onHoverKey).toHaveBeenLastCalledWith("app:browser");
+    onHoverKey.mockClear();
+    // A drag starts: the hover is lifted once, and nothing new is told while it lasts.
+    fireEvent.pointerDown(hit, { clientX: 625, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 631, clientY: 100, buttons: 1, pointerId: 1 });
+    expect(root).toHaveAttribute("data-gesture", "drag");
+    expect(onHoverKey).toHaveBeenCalledTimes(1);
+    expect(onHoverKey).toHaveBeenLastCalledWith(null);
+    fireEvent.pointerMove(hit, { clientX: 660, clientY: 100, buttons: 1, pointerId: 1 });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+    });
+    expect(onHoverKey).toHaveBeenCalledTimes(1);
+    fireEvent.pointerUp(hit, { clientX: 660, clientY: 100, pointerId: 1 });
+  });
+
   it("writes a blank's explanation where it is wide enough", () => {
     const { container } = setup();
     expect([...container.querySelectorAll(".tl-blank")].map((node) => node.textContent)).toContain("未开机 · 不记录");
@@ -676,9 +758,12 @@ describe("TimelineTrack 挂机 twill", () => {
       let stretched = 0;
       let wheelD: string | undefined;
       for (let tick = 0; tick < 16; tick += 1) {
+        // Laid out again, a pill keeps its element (it is keyed by time) but not its laid-out place.
         const first = container.querySelector("[data-mark]");
+        const placed = first?.getAttribute("style");
         fireEvent.wheel(hit, { deltaY: -40, clientX: 300, clientY: 100 });
-        if (container.querySelector("[data-mark]") !== first) laidAgain = true;
+        const now = container.querySelector("[data-mark]");
+        if (now !== first || now?.getAttribute("style") !== placed) laidAgain = true;
         expect(Math.abs(shift(dropped, stripeAt())), `tick ${tick}`).toBeLessThan(0.05);
         if (/scaleX\((?!1\.00000)/.test(bandPan().style.transform)) {
           stretched += 1;
@@ -768,6 +853,16 @@ describe("TimelineTrack ruler and hover", () => {
     fireEvent.pointerLeave(root);
     fireEvent.pointerMove(root, { clientX: 500, clientY: 300 });
     expect(container.querySelector(".tl-cross em")).toHaveTextContent(/^23:30:00$/);
+  });
+
+  // Task 7 measurement: laid out a 视窗 wider on each side during a drag, the ruler and the band (clipped by clip-path
+  // only) widened the page's scrollable area on every frame, and the page was laid out again each time.
+  it("keeps the moved layers out of the page's scrollable area, with no tighter clip than their clip-path", () => {
+    const rule = parseRules(trackCss).rules.find((item) => item.selector === ".tl-track-clip")!.declarations;
+    expect(rule.overflow).toBe("clip");
+    const margin = Number.parseFloat(rule["overflow-clip-margin"]);
+    const bleed = /inset\((-?[\d.]+)px (-?[\d.]+)px\)/.exec(rule["clip-path"])!.slice(1).map((value) => -Number(value));
+    expect(margin).toBeGreaterThanOrEqual(Math.max(...bleed));
   });
 
   it("keeps the bright ruler inside the plot, so the page never scrolls sideways under it", () => {
@@ -913,6 +1008,36 @@ describe("TimelineTrack on a 5000-segment day", () => {
       />
     );
   }
+
+  // Task 7 measurement: on a busy day every band laid out again rebuilt every pill (they were keyed by laid-out px),
+  // and a drag back through where it began took the layers' --tl-unzoom away and back, restyling all of the band.
+  it("keeps the band's elements when it is laid out again, and its layers' style through a drag back to the start", () => {
+    function Plain() {
+      const [view, setView] = useState<Viewport>({ start: at(8), end: at(13) });
+      return <TimelineTrack day={fixture()} view={view} onViewChange={setView} playhead={at(9, 30)} onPlayheadChange={() => {}} />;
+    }
+    const { container } = render(<Plain />);
+    const hit = container.querySelector<HTMLElement>(".tl-track-hit")!;
+    const pan = () => container.querySelector<HTMLElement>(".tl-track-band .tl-track-pan")!;
+    const browser = () => container.querySelector<HTMLElement>('.tl-pill[data-key="app:browser"]');
+    const pill = browser();
+    expect(pill).not.toBeNull();
+    const placed = pill!.style.left;
+    // The drag lays the band out for itself (a 视窗 more on each side): the pill is the same element, laid out anew.
+    fireEvent.pointerDown(hit, { clientX: 500, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 520, clientY: 100, buttons: 1, pointerId: 1 });
+    expect(browser()).toBe(pill);
+    expect(pill!.style.left).not.toBe(placed);
+    // Back where it began: the layers are not moved, and still say so.
+    fireEvent.pointerMove(hit, { clientX: 500, clientY: 100, buttons: 1, pointerId: 1 });
+    expect(pan().style.transform).toBe("translate3d(0.00px, 0, 0) scaleX(1.00000)");
+    expect(pan().style.getPropertyValue("--tl-unzoom")).toBe("1.00000");
+    // At rest it is laid out for the 视窗 again, with the same element.
+    fireEvent.pointerUp(hit, { clientX: 500, clientY: 100, pointerId: 1 });
+    expect(pan().style.transform).toBe("");
+    expect(browser()).toBe(pill);
+    expect(pill!.style.left).toBe(placed);
+  });
 
   it("keeps a drag step and a wheel step to moving the laid-out band", () => {
     const day = buildDay(stressSpec());
