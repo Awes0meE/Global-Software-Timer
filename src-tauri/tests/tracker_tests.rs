@@ -12,6 +12,9 @@ use global_software_timer_lib::storage::Store;
 use global_software_timer_lib::tracker::{
     run_tracker_tick, run_tracker_tick_with_foreground, Tracker, TrackerResult,
 };
+use global_software_timer_lib::window_info::{
+    classify_foreground_window, WindowFacts, WindowVerdict,
+};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tempfile::NamedTempFile;
@@ -1073,6 +1076,136 @@ fn tray_apps_are_recorded_as_running_and_background_processes_are_logged_separat
     assert!((background[0].cpu_core_seconds - 2.5).abs() < 1e-9);
     assert_eq!(background[0].peak_memory_bytes, 64 * 1024 * 1024);
     assert_eq!(tracker.background_live().len(), 1);
+}
+
+/// The foreground window as the Win32 source sees it: its PID counts only when
+/// `classify_foreground_window` says the user can see the window.
+struct FakeForegroundWindow {
+    pid: u32,
+    facts: WindowFacts<'static>,
+}
+
+impl ForegroundWindowSource for FakeForegroundWindow {
+    fn foreground_pid(&self) -> Option<u32> {
+        match classify_foreground_window(&self.facts) {
+            WindowVerdict::Ignore => None,
+            WindowVerdict::OwnProcess | WindowVerdict::UwpFrame => Some(self.pid),
+        }
+    }
+}
+
+/// A launcher-style search bar owned by the tray app `tray_weixin()`.
+fn tray_popup(visible: bool) -> FakeForegroundWindow {
+    FakeForegroundWindow {
+        pid: tray_weixin().pid,
+        facts: WindowFacts {
+            visible,
+            has_visible_owner: false,
+            ex_style: 0x80, // WS_EX_TOOLWINDOW
+            cloaked: 0,
+            iconic: false,
+            width: 680,
+            height: 64,
+            class_name: "Qt51517QWindowToolSaveBits",
+        },
+    }
+}
+
+#[derive(Debug, PartialEq)]
+struct TrayTickRecord {
+    focus: std::collections::HashMap<String, i64>,
+    /// (recorded, active) seconds for the whole machine.
+    system: (i64, i64),
+    app_active_seconds: i64,
+    /// (credited seconds, focus identity, is_active, start reason) per segment.
+    segments: Vec<(i64, Option<String>, bool, String)>,
+}
+
+/// One active 5 s tick with only the tray app running, then what it wrote.
+fn tray_tick_record<F: ForegroundWindowSource>(foreground: &F) -> TrayTickRecord {
+    let db_file = NamedTempFile::new().unwrap();
+    let store = Store::open(db_file.path()).unwrap();
+    store.migrate().unwrap();
+    let mut tracker = Tracker::new(store, FakeProcessSource::new(vec![vec![tray_weixin()]]));
+    let now = Utc.with_ymd_and_hms(2026, 11, 30, 9, 0, 0).unwrap();
+    run_tracker_tick_with_foreground(
+        &mut tracker,
+        &FakeActivitySource {
+            idle_duration: Duration::ZERO,
+        },
+        foreground,
+        now,
+        Duration::from_secs(5),
+        Duration::from_secs(300),
+    )
+    .unwrap();
+    let date = now.date_naive();
+    let store = tracker.store();
+    let system = store.daily_system_usage(date).unwrap().expect("system row");
+    let conn = rusqlite::Connection::open(db_file.path()).unwrap();
+    let mut statement = conn
+        .prepare(
+            "SELECT credited_seconds, focus_identity_key, is_active, start_reason
+             FROM timeline_segments ORDER BY id",
+        )
+        .unwrap();
+    let segments = statement
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    TrayTickRecord {
+        focus: store.software_focus_seconds_for_date(date).unwrap(),
+        system: (system.recorded_seconds, system.active_seconds),
+        app_active_seconds: store
+            .app_usage_summary_for_date(now, now, date)
+            .unwrap()
+            .iter()
+            .map(|row| row.active_today_seconds)
+            .sum(),
+        segments,
+    }
+}
+
+#[test]
+fn a_hidden_tray_window_left_in_front_earns_no_focus() {
+    let hidden = tray_tick_record(&tray_popup(false));
+    let no_foreground = tray_tick_record(&FakeForegroundWindowSource { pid: None });
+
+    assert!(hidden.focus.is_empty(), "{hidden:?}");
+    assert_eq!(hidden.app_active_seconds, 0);
+    assert_eq!(hidden.system, (5, 5));
+    assert_eq!(
+        hidden.segments,
+        vec![(5, None, true, "tracker_started".to_string())]
+    );
+    // Credited exactly as a tick with no foreground app (桌面或未识别).
+    assert_eq!(hidden, no_foreground);
+}
+
+#[test]
+fn a_visible_tray_popup_in_front_earns_focus() {
+    let visible = tray_tick_record(&tray_popup(true));
+
+    assert_eq!(visible.focus.len(), 1, "{visible:?}");
+    let (identity_key, seconds) = visible.focus.iter().next().unwrap();
+    assert!(
+        identity_key.to_lowercase().contains("weixin"),
+        "{identity_key}"
+    );
+    assert_eq!(*seconds, 5);
+    assert_eq!(visible.app_active_seconds, 5);
+    assert_eq!(
+        visible.segments,
+        vec![(
+            5,
+            Some(identity_key.clone()),
+            true,
+            "tracker_started".to_string()
+        )]
+    );
 }
 
 /// (window, background, tray) seconds on `date` of the identity whose key contains `needle`.

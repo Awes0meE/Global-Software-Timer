@@ -74,6 +74,25 @@ pub fn classify_window(facts: &WindowFacts<'_>) -> WindowVerdict {
     WindowVerdict::OwnProcess
 }
 
+/// Whether the foreground window is one the user can see, and whose it is.
+///
+/// A tray app's dismissed popup can stay the foreground window while hidden,
+/// which would credit focus to it for as long as nobody clicks elsewhere. So a
+/// hidden, minimized, zero-size or cloaked (for any reason) foreground window
+/// counts for no process. Unlike `classify_window`, owned popups, tool windows
+/// and fullscreen windows the user can see do count.
+pub fn classify_foreground_window(facts: &WindowFacts<'_>) -> WindowVerdict {
+    let seen =
+        facts.visible && !facts.iconic && facts.cloaked == 0 && facts.width > 1 && facts.height > 1;
+    if !seen {
+        WindowVerdict::Ignore
+    } else if facts.class_name == UWP_FRAME_CLASS {
+        WindowVerdict::UwpFrame
+    } else {
+        WindowVerdict::OwnProcess
+    }
+}
+
 /// PIDs that currently own at least one user-facing app window, or `None` when
 /// window enumeration is unavailable.
 #[cfg(target_os = "windows")]
@@ -100,7 +119,8 @@ pub fn app_window_pids() -> Option<HashSet<u32>> {
 }
 
 /// The process that the user sees behind the current foreground window,
-/// resolving UWP frames to the hosted app.
+/// resolving UWP frames to the hosted app; `None` when the foreground window
+/// cannot be seen (see `classify_foreground_window`).
 #[cfg(target_os = "windows")]
 pub fn foreground_app_pid() -> Option<u32> {
     use windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
@@ -111,10 +131,12 @@ pub fn foreground_app_pid() -> Option<u32> {
     }
     unsafe {
         let pid = win32::window_pid(hwnd)?;
-        if win32::class_name(hwnd) == UWP_FRAME_CLASS {
-            Some(win32::uwp_hosted_pid(hwnd, pid).unwrap_or(pid))
-        } else {
-            Some(pid)
+        let class_name = win32::class_name(hwnd);
+        let facts = win32::window_facts(hwnd, &class_name);
+        match classify_foreground_window(&facts) {
+            WindowVerdict::Ignore => None,
+            WindowVerdict::OwnProcess => Some(pid),
+            WindowVerdict::UwpFrame => Some(win32::uwp_hosted_pid(hwnd, pid).unwrap_or(pid)),
         }
     }
 }
@@ -168,12 +190,8 @@ mod win32 {
         width > 1 && height > 1
     }
 
-    pub unsafe fn app_window_pid(hwnd: HWND) -> Option<u32> {
-        if unsafe { IsWindowVisible(hwnd) } == 0 {
-            return None;
-        }
-        let pid = unsafe { window_pid(hwnd) }?;
-        let class_name = unsafe { class_name(hwnd) };
+    /// Reads the styles, geometry and cloak state of `hwnd`; never its title.
+    pub unsafe fn window_facts<'a>(hwnd: HWND, class_name: &'a str) -> WindowFacts<'a> {
         let (width, height) = unsafe { window_size(hwnd) };
         let mut cloaked = 0u32;
         let cloak_result = unsafe {
@@ -184,16 +202,26 @@ mod win32 {
                 std::mem::size_of::<u32>() as u32,
             )
         };
-        let facts = WindowFacts {
-            visible: true,
+        WindowFacts {
+            visible: unsafe { IsWindowVisible(hwnd) } != 0,
             has_visible_owner: unsafe { has_visible_owner(hwnd) },
             ex_style: unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32,
             cloaked: if cloak_result >= 0 { cloaked } else { 0 },
             iconic: unsafe { IsIconic(hwnd) } != 0,
             width,
             height,
-            class_name: &class_name,
-        };
+            class_name,
+        }
+    }
+
+    pub unsafe fn app_window_pid(hwnd: HWND) -> Option<u32> {
+        // Most top-level windows are hidden; skip them before the other reads.
+        if unsafe { IsWindowVisible(hwnd) } == 0 {
+            return None;
+        }
+        let pid = unsafe { window_pid(hwnd) }?;
+        let class_name = unsafe { class_name(hwnd) };
+        let facts = unsafe { window_facts(hwnd, &class_name) };
         match classify_window(&facts) {
             WindowVerdict::Ignore => None,
             WindowVerdict::OwnProcess => Some(pid),
@@ -233,6 +261,9 @@ mod win32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DWM_CLOAKED_SHELL: u32 = 0x2;
+    const DWM_CLOAKED_INHERITED: u32 = 0x4;
 
     fn app_window() -> WindowFacts<'static> {
         WindowFacts {
@@ -332,5 +363,114 @@ mod tests {
         };
         assert_eq!(classify_window(&frame), WindowVerdict::UwpFrame);
         assert_eq!(classify_window(&suspended), WindowVerdict::Ignore);
+    }
+
+    #[test]
+    fn a_visible_foreground_window_counts_for_its_process() {
+        assert_eq!(
+            classify_foreground_window(&app_window()),
+            WindowVerdict::OwnProcess
+        );
+    }
+
+    #[test]
+    fn a_foreground_window_the_user_cannot_see_counts_for_no_process() {
+        for facts in [
+            // A dismissed tray popup that stays the foreground window.
+            WindowFacts {
+                visible: false,
+                ..app_window()
+            },
+            WindowFacts {
+                width: 0,
+                height: 0,
+                ..app_window()
+            },
+            WindowFacts {
+                width: 1,
+                ..app_window()
+            },
+            WindowFacts {
+                height: 1,
+                ..app_window()
+            },
+            WindowFacts {
+                cloaked: DWM_CLOAKED_APP,
+                ..app_window()
+            },
+            WindowFacts {
+                cloaked: DWM_CLOAKED_SHELL,
+                ..app_window()
+            },
+            WindowFacts {
+                cloaked: DWM_CLOAKED_INHERITED,
+                ..app_window()
+            },
+            // Minimizing the last window can leave it foreground with only its
+            // taskbar button showing.
+            WindowFacts {
+                iconic: true,
+                width: 160,
+                height: 28,
+                ..app_window()
+            },
+        ] {
+            assert_eq!(
+                classify_foreground_window(&facts),
+                WindowVerdict::Ignore,
+                "{facts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn visible_fullscreen_popup_and_tool_windows_in_front_still_count() {
+        let fullscreen = WindowFacts {
+            width: 2560,
+            height: 1440,
+            ..app_window()
+        };
+        // A launcher search bar or tray flyout the user just opened.
+        let tray_popup = WindowFacts {
+            has_visible_owner: false,
+            ex_style: WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+            width: 680,
+            height: 64,
+            ..app_window()
+        };
+        let owned_dialog = WindowFacts {
+            has_visible_owner: true,
+            width: 400,
+            height: 300,
+            ..app_window()
+        };
+        let noactivate_tool = WindowFacts {
+            ex_style: WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            ..app_window()
+        };
+        for facts in [fullscreen, tray_popup, owned_dialog, noactivate_tool] {
+            assert_eq!(
+                classify_foreground_window(&facts),
+                WindowVerdict::OwnProcess,
+                "{facts:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_foreground_uwp_frame_resolves_to_the_hosted_app() {
+        let frame = WindowFacts {
+            class_name: UWP_FRAME_CLASS,
+            ..app_window()
+        };
+        assert_eq!(classify_foreground_window(&frame), WindowVerdict::UwpFrame);
+        let hidden_frame = WindowFacts {
+            visible: false,
+            ..frame
+        };
+        assert_eq!(
+            classify_foreground_window(&hidden_frame),
+            WindowVerdict::Ignore
+        );
     }
 }
