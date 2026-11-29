@@ -633,6 +633,37 @@ describe("the dock after a clock rollback", () => {
     expect(focusAt(at(9))).toBeNull();
     expect(() => dockAt(overlap, at(13))).not.toThrow();
   });
+
+  it("reads 本段 from the band of the segment's own software, not another software's covering the instant", () => {
+    // The preview's rows around 11:45 in the order written: after the lunch sleep, then after the clock was set back
+    // 30 minutes (挂机 and back joining the Notion band from 11:26:11).
+    const day = parseTimeline(
+      summary({
+        segments: [
+          { start: at(11, 42, 42), end: at(11, 45, 48), key: "app:notion", reason: "scan_gap" },
+          { start: at(11, 45, 48), end: at(11, 50, 53), key: "app:chat" },
+          { start: at(11, 50, 53), end: at(11, 52, 28), key: null, hidden: true },
+          { start: at(11, 52, 28), end: at(11, 53, 42), key: "app:excel" },
+          { start: at(11, 26, 11), end: at(11, 35, 56), key: "app:notion", reason: "clock_rollback" },
+          { start: at(11, 35, 56), end: at(11, 51, 10), key: "app:notion", active: false, reason: "activity_changed" },
+          { start: at(11, 51, 10), end: at(11, 54, 20), key: "app:notion", reason: "activity_changed" },
+          { start: at(11, 54, 20), end: at(12, 6, 49), key: "app:browser" },
+        ],
+      }),
+    );
+    const read = (t: number) => [dockAt(day, t).line1, dockAt(day, t).line2.split(" · ")[0]];
+    // 11:51:30: the Notion row is the last covering; the hidden software's band starts later, but is not Notion's.
+    expect(read(at(11, 51, 30))).toEqual(["app:notion", "本段 11:26:11–11:54:20"]);
+    expect(read(at(11, 52))).toEqual(["app:notion", "本段 11:26:11–11:54:20"]);
+    expect(read(at(11, 53, 50))).toEqual(["app:notion", "本段 11:26:11–11:54:20"]);
+    // Where the rows written after the lunch sleep are the later ones, their own bands.
+    expect(read(at(11, 44))).toEqual(["app:notion", "本段 11:42:42–11:45:48"]);
+    expect(read(at(11, 47))).toEqual(["app:chat", "本段 11:45:48–11:50:53"]);
+    expect(read(at(11, 51))).toEqual(["已隐藏软件", "本段 11:50:53–11:52:28"]);
+    expect(read(at(11, 40))).toEqual(["挂机 · app:notion", "本段 11:26:11–11:54:20"]);
+    // On a seam (the last row's end), the band that ends there.
+    expect(read(at(12, 6, 49))).toEqual(["app:browser", "本段 11:54:20–12:06:49"]);
+  });
 });
 
 describe("dockAt", () => {

@@ -16,12 +16,13 @@ import {
 import type { DurationFormat } from "../api";
 import { formatClock } from "../i18n";
 import { MOTION_EASE, motionReduced, motionScale } from "../motion";
-import { autoFit, DESKTOP, focusStretches, nowOf, recordedBlocks, softwareKey } from "../timeline/dayShape";
+import { autoFit, DESKTOP, focusStretches, HIDDEN, nowOf, recordedBlocks, softwareKey } from "../timeline/dayShape";
 import { centeredView, clampView, fullDayView, panBy, timeToX, wheelZoom, xToTime, type Viewport } from "../timeline/geometry";
 import {
   blanksForDay,
   clockLabel,
   dockAt,
+  focusBandAt,
   formatReadoutClock,
   runningSteps,
   softwareName,
@@ -83,6 +84,8 @@ const GUTTER = 176;
 const RUN_H = 24;
 /** Seen from afar a stretch is at least this wide; shorter ones join their neighbour. */
 const PILL_MIN = 28;
+/** No pill is narrower than this, px (a stretch the 视窗 cuts to a sliver). */
+const PILL_FLOOR = 6;
 /** A pill at least this wide carries its software's icon. */
 const PILL_ICON_MIN = 26;
 /** Up to this span every stretch is its own named tile, as recorded. */
@@ -386,12 +389,18 @@ export function TimelineTrack({
       const plain = isPlain(day, key) ? " is-plain" : "";
       const idle = mark.idle ? " is-idle" : "";
       if (!exact) {
-        const w = Math.max(mark.x1 - mark.x0 - 2, 6);
+        // A pill is at least PILL_FLOOR wide: one cut by the start of what is laid out grows to the left, out of
+        // sight; any other to the right, never over the next one.
+        const own = mark.x1 - mark.x0 - 2;
+        const cut = mark.from < range.start;
+        const next = index + 1 < marks.length ? marks[index + 1].x0 : Infinity;
+        const w = own >= PILL_FLOOR ? own : cut ? PILL_FLOOR : Math.max(own, Math.min(PILL_FLOOR, next - 2 - mark.x0), 0);
+        const left = own < PILL_FLOOR && cut ? mark.x1 - 1 - w : mark.x0 + 1;
         out.push(
-          <i key={`m-${mark.x0}`} data-mark={index} data-key={key ?? ""} className={`tl-pill${idle}${plain}`} style={{ ...tintStyle(day, key), ...laidAt(mark.x0 + 1 - anchorX), left: mark.x0 + 1, width: w }}>
+          <i key={`m-${mark.x0}`} data-mark={index} data-key={key ?? ""} className={`tl-pill${idle}${plain}`} style={{ ...tintStyle(day, key), ...laidAt(left - anchorX), left, width: w }}>
             <span className="tl-face">
               {mark.parts.map((part) => (
-                <u key={part.x0} style={{ ...laidAt(mark.x0 + part.x0 - anchorX), left: part.x0 - 1, width: part.x1 - part.x0 }} />
+                <u key={part.x0} style={{ ...laidAt(mark.x0 + part.x0 - anchorX), left: mark.x0 + part.x0 - left, width: part.x1 - part.x0 }} />
               ))}
               {key !== null && w >= PILL_ICON_MIN ? <TrackIcon day={day} id={key} size={16} /> : null}
             </span>
@@ -408,7 +417,9 @@ export function TimelineTrack({
       // wide tile.
       const named = fits || room >= 44;
       const middle = (Math.max(mark.from, range.start) + Math.min(mark.to, range.end)) / 2;
-      const whole = fits && room >= labelWidth(text) + 150 ? day.focusSegments.find((item) => item.start <= middle && middle < item.end) : undefined;
+      // The 专注 band of the tile's software around its middle; after a clock set back, the later one, as the 这一刻
+      // card reads it.
+      const whole = fits && room >= labelWidth(text) + 150 ? (focusBandAt(day, middle, softwareKey(mark.id), mark.id === HIDDEN) ?? undefined) : undefined;
       out.push(
         <i
           key={`m-${mark.x0}`}

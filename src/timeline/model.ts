@@ -302,6 +302,24 @@ function lastCovering(items: Interval[], maxEnd: number[], t: number): number {
   return -1;
 }
 
+/**
+ * The 专注 band of one software (a key, or null for the desktop; or a hidden software) around t: the last (by start)
+ * covering t, so after a clock set back the later one; else the one ending within 1 s before t (a seam); else null.
+ * Another software's band covering t never stands in.
+ */
+export function focusBandAt(day: TimelineDay, t: number, key: string | null, hidden: boolean): FocusSegment | null {
+  const items = day.focusSegments;
+  const same = (item: FocusSegment) => item.focusHidden === hidden && (hidden || item.focusKey === key);
+  const last = upperBound(items, t) - 1;
+  for (let index = last; index >= 0 && day.focusMaxEnd[index] > t; index -= 1) {
+    if (items[index].end > t && same(items[index])) return items[index];
+  }
+  for (let index = last; index >= 0 && index > last - 64; index -= 1) {
+    if (items[index].end >= t - 1000 && same(items[index])) return items[index];
+  }
+  return null;
+}
+
 const covers = (intervals: Interval[], t: number) => intervals.some((span) => span.start <= t && t < span.end);
 
 function overlapSeconds(intervals: Interval[], a: number, b: number): number {
@@ -786,9 +804,8 @@ function computeDock(day: TimelineDay, t: number): DockState {
   }
 
   const segment = day.segments[index];
-  let focusIndex = lastCovering(day.focusSegments, day.focusMaxEnd, lookup);
-  if (focusIndex < 0) focusIndex = endingAt(day.focusSegments, lookup);
-  const band: Interval = day.focusSegments[focusIndex] ?? segment;
+  // The segment's own software's band: after a clock set back another software's band can cover the same instant.
+  const band: Interval = focusBandAt(day, lookup, segment.focusKey, segment.focusHidden) ?? segment;
   const range = `本段 ${formatReadoutClock(day, band.start)}–${formatReadoutClock(day, band.end)}`;
   const focusKey = segment.focusHidden ? null : segment.focusKey;
   const running = runningItems(day, lookup, focusKey, !segment.isActive);

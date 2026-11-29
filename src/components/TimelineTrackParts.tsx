@@ -4,7 +4,7 @@ import { useSyncExternalStore, type CSSProperties } from "react";
 import { formatDurationZh } from "../i18n";
 import { DESKTOP, HIDDEN } from "../timeline/dayShape";
 import { colorProperty } from "../timeline/palette";
-import type { TimelineDay } from "../timeline/model";
+import type { Segment, TimelineDay } from "../timeline/model";
 import { SoftwareIcon } from "./SoftwareIcon";
 // .tl-ico lives with the track's styles; the 这一刻 card uses it too.
 import "./TimelineTrack.css";
@@ -90,23 +90,63 @@ export interface Run {
   end: number;
 }
 
-/** Close in: the 专注 of [a, b) as it was recorded, one run per stretch of one software in one state. */
+/**
+ * Close in: the 专注 of [a, b) as it was recorded, one run per stretch of one software in one state, side by side.
+ * After a clock set back two records cover the same instants: there the one that starts later is shown, as the
+ * 这一刻 card reads it (model.ts, `dockAt`), and the one under it shows again where the later one ends. So no two
+ * runs overlap, and a run's own time is only the part of its record that is shown.
+ */
 export function focusRuns(day: TimelineDay, a: number, b: number, scale: (t: number) => number): Run[] {
   const runs: Run[] = [];
-  for (const segment of day.segments) {
-    if (segment.end <= a || segment.start >= b) continue;
-    const x0 = scale(Math.max(segment.start, a));
-    const x1 = scale(Math.min(segment.end, b));
+  const show = (segment: Segment, start: number, end: number) => {
+    if (end <= a || start >= b || end <= start) return;
+    const x0 = scale(Math.max(start, a));
+    const x1 = scale(Math.min(end, b));
     const id = segment.focusHidden ? HIDDEN : (segment.focusKey ?? DESKTOP);
     const idle = !segment.isActive;
     const last = runs[runs.length - 1];
     if (last && last.id === id && last.idle === idle && x0 - last.x1 < 1) {
       last.x1 = Math.max(last.x1, x1);
-      last.end = Math.max(last.end, segment.end);
+      last.end = Math.max(last.end, end);
     } else {
-      runs.push({ x0, x1, id, idle, start: segment.start, end: segment.end });
+      runs.push({ x0, x1, id, idle, start, end });
     }
+  };
+  // The records still covering `cursor`, by start: the last one is shown. Every record is pushed and popped once.
+  const open: Segment[] = [];
+  let cursor = -Infinity;
+  /** Shows what is open from `cursor` up to `until`. */
+  const showUntil = (until: number) => {
+    while (open.length > 0 && cursor < until) {
+      const top = open[open.length - 1];
+      if (top.end <= cursor) {
+        open.pop();
+        continue;
+      }
+      const end = Math.min(top.end, until);
+      show(top, cursor, end);
+      cursor = end;
+    }
+  };
+  // The records before the first one that reaches past a all end by a: nothing of theirs is shown, and a record
+  // is only ever covered by later ones. Skip them.
+  const { segments, segmentMaxEnd } = day;
+  let low = 0;
+  let high = segments.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (segmentMaxEnd[middle] > a) high = middle;
+    else low = middle + 1;
   }
+  for (let index = low; index < segments.length; index += 1) {
+    const segment = segments[index];
+    showUntil(segment.start);
+    // Records past b only cut the one shown before them.
+    if (segment.start >= b) return runs;
+    cursor = Math.max(cursor, segment.start);
+    open.push(segment);
+  }
+  showUntil(Infinity);
   return runs;
 }
 

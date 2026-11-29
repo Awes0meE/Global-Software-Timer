@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TimelineSummary } from "../api";
+import { timelineSummary } from "../../scripts/ui-preview/mock-timeline";
 import type { TimelineLanesProps } from "../components/TimelineLanes";
 import { TimelineTrack, type TimelineTrackProps } from "../components/TimelineTrack";
 import trackCss from "../components/TimelineTrack.css?raw";
@@ -10,7 +11,7 @@ import { fullDayView, type Viewport } from "../timeline/geometry";
 import { parseTimeline, type TimelineDay } from "../timeline/model";
 import { colorProperty, paletteProperties } from "../timeline/palette";
 import { contrast, luminance, over, parseColor, parseRules, token, type Rgba, type Theme } from "./support/css";
-import { buildDay, h as utc, HOUR as UTC_HOUR, stressSpec, T0, type SegmentSpec } from "./support/timelineDayBuilder";
+import { buildDay, buildSummary, h as utc, HOUR as UTC_HOUR, stressSpec, T0, type SegmentSpec } from "./support/timelineDayBuilder";
 
 // The lanes are their own component (TimelineLanes.test.tsx); here only what the track hands them.
 const lanes = vi.hoisted(() => ({ last: null as TimelineLanesProps | null }));
@@ -401,6 +402,150 @@ describe("TimelineTrack 专注 band", () => {
     expect(icons.renders).toBe(plain * 2);
     expect(tiles(container)).toEqual(before);
     expect(tiles(container).map((tile) => tile.classList.contains("is-dim"))).toEqual([true, false, false]);
+  });
+});
+
+// The band never draws one stretch over another. After a clock set back two records cover the same instants (the
+// preview's today around 11:45: the rows written after the lunch sleep, then the ones written after the clock was
+// set back 30 minutes); close in, the record that starts later is shown there, as the 这一刻 card reads it.
+describe("TimelineTrack stretches side by side", () => {
+  const drawn = (container: HTMLElement) =>
+    [...container.querySelectorAll<HTMLElement>(".tl-track-band [data-mark]")].map((node) => ({
+      left: Number.parseFloat(node.style.left),
+      right: Number.parseFloat(node.style.left) + Number.parseFloat(node.style.width),
+      key: node.dataset.key,
+      name: node.querySelector("b")?.textContent ?? null,
+      idle: node.classList.contains("is-idle"),
+    }));
+  /** Every pair of laid-out marks that overlap, as text (none is the invariant). */
+  const overlapping = (container: HTMLElement, label: string) => {
+    const marks = drawn(container).sort((left, right) => left.left - right.left);
+    const out: string[] = [];
+    marks.forEach((mark, index) => {
+      for (const other of marks.slice(index + 1)) {
+        if (other.left >= mark.right - 1e-6) break;
+        out.push(`${label}: ${mark.key} ${mark.left.toFixed(1)}–${mark.right.toFixed(1)} under ${other.key} ${other.left.toFixed(1)}–${other.right.toFixed(1)}`);
+      }
+    });
+    return out;
+  };
+
+  // The preview's rows around 11:45, in the command's order (by start); local wall-clock instants (`at`), so the
+  // hover's clock texts hold in any zone.
+  const rollback = () =>
+    parseTimeline({
+      ...buildSummary({
+        segments: [
+          { start: at(11, 26, 11), end: at(11, 35, 56), key: "notion", reason: "clock_rollback" },
+          { start: at(11, 35, 56), end: at(11, 51, 10), key: "notion", active: false, reason: "activity_changed" },
+          { start: at(11, 42, 42), end: at(11, 45, 48), key: "notion", reason: "scan_gap" },
+          { start: at(11, 45, 48), end: at(11, 50, 53), key: "wechat" },
+          { start: at(11, 50, 53), end: at(11, 52, 28), key: "snipaste", hidden: true },
+          { start: at(11, 51, 10), end: at(11, 54, 20), key: "notion", reason: "activity_changed" },
+          { start: at(11, 52, 28), end: at(11, 53, 42), key: "excel" },
+          { start: at(11, 54, 20), end: at(12, 6, 49), key: "chrome" },
+        ],
+        running: ["notion", "wechat", "excel", "chrome"].map((key) => ({ key, run: [[at(11), at(13)]] as [number, number][] })),
+      }),
+      day_start: iso(at(0)),
+      day_end: iso(DAY_END),
+      generated_at: iso(new Date(2026, 10, 28, 9).getTime()),
+    });
+
+  it("shows the later record where a clock set back made two cover the same instants, and the earlier one around it", () => {
+    const view = { start: at(11, 20), end: at(12, 20) };
+    const { container, root } = setup({ day: rollback(), view, playhead: at(11, 45) });
+    const xOf = (t: number) => ((t - view.start) / (view.end - view.start)) * PLOT_WIDTH;
+    expect(overlapping(container, "1小时")).toEqual([]);
+    // Each tile is 1px in from its time on either side.
+    const expected: [string, number, number, boolean][] = [
+      ["notion", at(11, 26, 11), at(11, 35, 56), false],
+      ["notion", at(11, 35, 56), at(11, 42, 42), true],
+      ["notion", at(11, 42, 42), at(11, 45, 48), false],
+      ["wechat", at(11, 45, 48), at(11, 50, 53), false],
+      ["", at(11, 50, 53), at(11, 51, 10), false],
+      ["notion", at(11, 51, 10), at(11, 52, 28), false],
+      ["excel", at(11, 52, 28), at(11, 53, 42), false],
+      ["notion", at(11, 53, 42), at(11, 54, 20), false],
+      ["chrome", at(11, 54, 20), at(12, 6, 49), false],
+    ];
+    const marks = drawn(container);
+    expect(marks.map((mark) => [mark.key, mark.idle])).toEqual(expected.map(([key, , , idle]) => [key, idle]));
+    marks.forEach((mark, index) => {
+      expect(mark.left).toBeCloseTo(xOf(expected[index][1]) + 1, 1);
+      expect(mark.right).toBeCloseTo(xOf(expected[index][2]) - 1, 1);
+    });
+    expect(marks[1].name).toBe("挂机 · notion");
+    // The 挂机 tile's hover reads the part of its record that is shown.
+    fireEvent.pointerMove(root, { clientX: xOf(at(11, 39)), clientY: 100 });
+    const card = container.querySelector(".tl-hovercard")!;
+    expect([...card.querySelectorAll("b, .num")].map((node) => node.textContent)).toEqual(["挂机 · notion", "11:35:56–11:42:42", "6分钟"]);
+  });
+
+  it("writes on a wide tile the 专注 band of its own software, the later one after a clock set back", () => {
+    const { container } = setup({ day: rollback(), view: { start: at(11, 42), end: at(11, 52) }, playhead: at(11, 45) });
+    const ranges = [...container.querySelectorAll<HTMLElement>(".tl-tile")].flatMap((tile) => {
+      const range = tile.querySelector(".num");
+      return range ? [[tile.querySelector("b")?.textContent, range.textContent]] : [];
+    });
+    expect(ranges).toEqual([
+      ["notion", "11:42:42–11:45:48"],
+      ["wechat", "11:45:48–11:50:53"],
+    ]);
+  });
+
+  // Close in (10 minutes to 2 hours) and from afar, the 视窗 slid across the recorded day in steps of 0.7 of its
+  // span, so its edges cut the stretches at every kind of place.
+  const SPANS = [10 * MINUTE, 20 * MINUTE, 45 * MINUTE, HOUR, 90 * MINUTE, 2 * HOUR, 6 * HOUR];
+  function sweep(day: TimelineDay, label: string, spans = SPANS): string[] {
+    const { container, rerender, props, unmount } = setup({ day, playhead: day.dayStart });
+    const out: string[] = [];
+    let views = 0;
+    for (const span of spans) {
+      for (let start = day.dayStart - span / 3; start < day.dayEnd; start += span * 0.7) {
+        const view = { start, end: start + span };
+        if (!day.segments.some((segment) => segment.end > view.start && segment.start < view.end)) continue;
+        rerender(<TimelineTrack {...props} view={view} />);
+        views += 1;
+        out.push(...overlapping(container, `${label} ${span / MINUTE}分钟 from ${new Date(start).toISOString()}`));
+      }
+    }
+    unmount();
+    expect(views).toBeGreaterThan(10);
+    return out;
+  }
+
+  it("never lays one mark over another on the fixture days", () => {
+    expect(sweep(fixture(), "fixture")).toEqual([]);
+    expect(sweep(rollback(), "rollback")).toEqual([]);
+    expect(sweep(buildDay(stressSpec(1200)), "stress spec")).toEqual([]);
+  }, 30_000);
+
+  describe("on the preview's days", () => {
+    const HIDDEN_KEYS = new Set(["onedrive", "snipaste"]);
+    const preview = (date: string, stress = false) =>
+      parseTimeline(timelineSummary(date, false, HIDDEN_KEYS, { empty: false, stress }));
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date(2026, 10, 28, 22, 1));
+    });
+
+    it("has two records covering 11:45 today, and draws them side by side at every zoom", () => {
+      const today = preview("2026-11-28");
+      const t = new Date(2026, 10, 28, 11, 45).getTime();
+      expect(today.segments.filter((segment) => segment.start <= t && t < segment.end).length).toBeGreaterThan(1);
+      expect(sweep(today, "today")).toEqual([]);
+    }, 30_000);
+
+    it("draws yesterday and the collection day side by side at every zoom", () => {
+      expect(sweep(preview("2026-11-27"), "yesterday")).toEqual([]);
+      expect(sweep(preview("2026-11-26"), "collection day")).toEqual([]);
+    }, 30_000);
+
+    it("draws ?stress side by side at every zoom", () => {
+      expect(sweep(preview("2026-11-28", true), "?stress", [10 * MINUTE, 30 * MINUTE, HOUR, 2 * HOUR, 6 * HOUR])).toEqual([]);
+    }, 30_000);
   });
 });
 
