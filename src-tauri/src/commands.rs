@@ -4962,6 +4962,60 @@ mod timeline_command_tests {
         );
         assert_eq!(window_shape(&result, &key), (vec![], 0));
     }
+
+    /// Writes the timeline summary of chosen days of a database copy, with
+    /// hidden software and without, as `<date>.hidden.json` and
+    /// `<date>.visible.json` for an acceptance check against independent SQL.
+    /// `GST_BENCH_DB` is the copy (never the live database, which this refuses),
+    /// `GST_TIMELINE_OUT` the folder the files go to, and `GST_ACCEPT_DATES` a
+    /// comma-separated list of dates. Prints nothing, so no recorded name or
+    /// duration reaches the terminal.
+    #[test]
+    #[ignore = "requires GST_BENCH_DB, GST_TIMELINE_OUT and GST_ACCEPT_DATES"]
+    fn real_database_timeline_export() {
+        let live = std::env::var("APPDATA")
+            .ok()
+            .map(|appdata| std::path::Path::new(&appdata).join("com.globalsoftwaretimer.app"))
+            .filter(|live| live.exists())
+            .map(|live| live.canonicalize().expect("the live data folder resolves"));
+        let outside_live = |path: &std::path::Path, name: &str| {
+            if let Some(live) = &live {
+                assert!(
+                    !path.starts_with(live),
+                    "{name} points into the live data folder"
+                );
+            }
+        };
+        let copy =
+            std::path::PathBuf::from(std::env::var("GST_BENCH_DB").expect("set GST_BENCH_DB"))
+                .canonicalize()
+                .expect("GST_BENCH_DB exists");
+        outside_live(&copy, "GST_BENCH_DB");
+        let out = std::path::PathBuf::from(
+            std::env::var("GST_TIMELINE_OUT").expect("set GST_TIMELINE_OUT"),
+        );
+        // The folder must already exist, so nothing is created before the check.
+        let out = out.canonicalize().expect("GST_TIMELINE_OUT exists");
+        outside_live(&out, "GST_TIMELINE_OUT");
+
+        let store = Store::open_read_only(&copy).expect("open the copy read-only");
+        let now = Utc::now();
+        let dates = std::env::var("GST_ACCEPT_DATES").expect("set GST_ACCEPT_DATES");
+        for date in dates
+            .split(',')
+            .map(str::trim)
+            .filter(|date| !date.is_empty())
+        {
+            for (include_hidden, suffix) in [(true, "hidden"), (false, "visible")] {
+                let transaction = store.savepoint().expect("savepoint");
+                let summary = timeline_summary_from_store(&store, date, include_hidden, now)
+                    .expect("summary");
+                transaction.commit().expect("commit");
+                let json = serde_json::to_vec(&summary).expect("json");
+                std::fs::write(out.join(format!("{date}.{suffix}.json")), json).expect("write");
+            }
+        }
+    }
 }
 
 #[cfg(test)]
