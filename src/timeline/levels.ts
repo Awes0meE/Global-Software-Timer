@@ -298,14 +298,3 @@ export function rectRadius(w: number, h: number): number {
   const quarter = Math.min(w, h) / 4;
   return Math.min(w < 6 ? 1 : 3, quarter);
 }
-
-/** Where anything is drawn at all: the segments joined wherever they touch. For a line that runs under the blocks. */
-export function runsOf(segs: { x0: number; x1: number }[]): { x0: number; x1: number }[] {
-  const out: { x0: number; x1: number }[] = [];
-  for (const seg of segs) {
-    const last = out[out.length - 1];
-    if (last && seg.x0 <= last.x1) last.x1 = Math.max(last.x1, seg.x1);
-    else out.push({ x0: seg.x0, x1: seg.x1 });
-  }
-  return out;
-}

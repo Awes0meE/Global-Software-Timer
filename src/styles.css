@@ -799,8 +799,7 @@ p {
   margin-top: 16px;
 }
 
-.nav-key-slot,
-.side-nav .unavailable-tooltip {
+.nav-key-slot {
   display: block;
 }
 
@@ -865,11 +864,6 @@ p {
 /* The state shadows outrank the global focus ring, so it is appended to them. */
 .nav-key:not([aria-disabled="true"]):focus-visible {
   box-shadow: var(--nav-shadow), var(--focus);
-}
-
-.nav-key[aria-disabled="true"] {
-  color: var(--muted);
-  cursor: default;
 }
 
 .nav-key em {
@@ -1915,13 +1909,6 @@ main > p[role="status"] {
 .page-header {
   position: relative;
   z-index: 3;
-}
-
-.side-nav .unavailable-tooltip-bubble {
-  left: calc(100% + 8px);
-  top: 50%;
-  bottom: auto;
-  transform: translateY(-50%);
 }
 
 /* ---------- Software page ---------- */

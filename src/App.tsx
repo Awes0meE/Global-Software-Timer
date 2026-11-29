@@ -40,7 +40,6 @@ import { SettingsImportDialog } from "./components/SettingsImportDialog";
 import { SettingsPage, type StartPageOption } from "./components/SettingsPage";
 import { Toast } from "./components/Toast";
 import { TodayReadout } from "./components/TodayReadout";
-import { UnavailableTooltip, unavailableTooltipMessage } from "./components/UnavailableTooltip";
 import type { StatisticsScope } from "./exports";
 import { applyAppearance, readCachedAppearance, startAccentWatch } from "./appearance";
 import { startTransparencyWatch } from "./glass";
@@ -452,10 +451,6 @@ export default function App() {
   };
 
   const handleNavClick = (item: (typeof navItems)[number]) => {
-    if (!item.available) {
-      return;
-    }
-
     userNavigatedRef.current = true;
     goToPage(item.id as PageId);
   };
@@ -788,7 +783,6 @@ export default function App() {
                     className={`nav-key${isActive ? " is-active" : ""}`}
                     type="button"
                     aria-current={isActive ? "page" : undefined}
-                    aria-disabled={!item.available}
                     aria-keyshortcuts={
                       item.available
                         ? pageShortcut(shortcutPages.indexOf(item.id as PageId), item.id === "settings")
@@ -801,21 +795,13 @@ export default function App() {
                   >
                     <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
                     <span>{item.label}</span>
-                    {item.available ? null : <em aria-hidden="true">未开放</em>}
                   </button>
                 );
 
-                return item.available ? (
+                return (
                   <span className="nav-key-slot" key={item.label}>
                     {navButton}
                   </span>
-                ) : (
-                  <UnavailableTooltip
-                    key={item.label}
-                    message={sidebar.collapsed ? `${item.label}：${unavailableTooltipMessage}` : unavailableTooltipMessage}
-                  >
-                    {navButton}
-                  </UnavailableTooltip>
                 );
               })}
             </nav>

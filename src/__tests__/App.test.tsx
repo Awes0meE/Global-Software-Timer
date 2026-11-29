@@ -492,7 +492,7 @@ describe("App", () => {
     const entries = Array.from(container.querySelectorAll<HTMLButtonElement>(".side-nav button"));
     expect(entries).toHaveLength(7);
     for (const button of entries) {
-      expect(button).toHaveAttribute("aria-disabled", "false");
+      expect(button).not.toHaveAttribute("aria-disabled");
       expect(button.closest("[data-tooltip]")).toBeNull();
       expect(button.querySelector("em")).toBeNull();
     }

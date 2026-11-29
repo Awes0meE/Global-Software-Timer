@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { levelsOf, rectRadius, runsOf, toPx, type LevelSeg, type PxSeg } from "../timeline/levels";
+import { levelsOf, rectRadius, toPx, type LevelSeg, type PxSeg } from "../timeline/levels";
 import { buildDay, h, HOUR, MINUTE, stressSpec, T0, T_END } from "./support/timelineDayBuilder";
 
 const plain = (segs: LevelSeg[]) => segs.map(({ start, end, level, kind }) => ({ start, end, level, kind }));
@@ -208,15 +208,6 @@ describe("rectRadius", () => {
     expect(rectRadius(6, 24)).toBe(1.5);
     expect(rectRadius(40, 24)).toBe(3);
     expect(rectRadius(40, 8)).toBe(2);
-  });
-});
-
-describe("runsOf", () => {
-  it("joins segments wherever they touch", () => {
-    expect(runsOf([{ x0: 0, x1: 4 }, { x0: 4, x1: 9 }, { x0: 12, x1: 14 }])).toEqual([
-      { x0: 0, x1: 9 },
-      { x0: 12, x1: 14 },
-    ]);
   });
 });
 
