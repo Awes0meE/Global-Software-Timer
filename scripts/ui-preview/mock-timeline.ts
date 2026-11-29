@@ -4,8 +4,9 @@
 //   today        collected up to now: a 0 o'clock `day_changed` row, the machine off overnight
 //                (`tracker_started`), a lunch sleep (`scan_gap`) after which the clock is set back
 //                30 minutes (`clock_rollback`: a blank before it, rows overlapping after it), an
-//                evening sleep (`scan_gap`), idle focus, the desktop, hidden software, and over 30
-//                software running at once in the afternoon. The plan is one 24-hour day squeezed
+//                evening sleep (`scan_gap`), idle focus, the desktop, hidden software, a tray-only
+//                software in 专注 without a window span (Parsec), and over 30 software running at
+//                once in the afternoon. The plan is one 24-hour day squeezed
 //                into the time that has passed (at least 6 hours of it, cut at now).
 //   yesterday    collected, ending at midnight (today's first row continues it)
 //   2 days ago   collection_started at 15:20: running intervals only before that
@@ -41,6 +42,10 @@ const EMPTY_DAY_OFFSET = 4;
 const STRESS_ROWS = 5000;
 const WINDOW_JOIN_TOLERANCE_MS = 1000;
 const HIDDEN_FOCUS = "snipaste"; // hidden in the preview by default; takes the focus now and then
+// A game-streaming client: runs in the tray and takes the 专注 in a fullscreen window without a taskbar button, so
+// it has 专注 and no window span (on the timeline its 专注 counts as 窗口). Kept out of `apps` so the other
+// software's random draws stay as they were.
+const TRAY_FOCUS = "parsec";
 
 function hm(hours: number, minutes: number): number {
   return hours * 3600 + minutes * 60;
@@ -116,6 +121,7 @@ const extraLabels: Record<string, { name: string; letter: string; color: string;
   githubdesktop: { name: "GitHub Desktop", letter: "G", color: "#6e40c9" },
   acrobat: { name: "Adobe Acrobat", letter: "A", color: "#b30b00" },
   obs: { name: "OBS Studio", letter: "O", color: "#302e31" },
+  [TRAY_FOCUS]: { name: "Parsec", letter: "P", color: "#16161d" },
 };
 
 function softwareLabel(key: string): { display_name: string; icon_url: string | null } {
@@ -292,13 +298,36 @@ function untrackedRunning(random: () => number, from: number, to: number, day: P
   }
 }
 
+/**
+ * TRAY_FOCUS in one block: planned to run all along (comeAndGo then trims it to visits around its 专注), and now and then takes over a stretch of another software's 专注 (that
+ * software keeps the window it had). Only a stretch entered and left with `focus_changed` is taken, and never two
+ * in a row, so every row still differs from the one before it. Its own draws, after the block's others.
+ */
+function trayFocus(random: () => number, block: PlanBlock, day: PlanDay, segments: PlanSegment[]) {
+  day.sessions.push({ key: TRAY_FOCUS, start: block.start, end: block.end });
+  segments.forEach((segment, index) => {
+    const next = segments[index + 1];
+    const eligible =
+      segment.focus !== null &&
+      segment.focus !== HIDDEN_FOCUS &&
+      segment.active &&
+      segment.reason === "focus_changed" &&
+      segment.end - segment.start >= 300 &&
+      (!next || next.reason === "focus_changed") &&
+      segments[index - 1]?.focus !== TRAY_FOCUS;
+    if (eligible && random() < 0.08) segment.focus = TRAY_FOCUS;
+  });
+}
+
 function collectedPlan(label: string, blocks: PlanBlock[], rows?: number): PlanDay {
   const random = seeded(label);
+  const trayRandom = seeded(`${label}:tray-focus`);
   const day: PlanDay = { segments: [], sessions: [], windows: [] };
   for (const block of blocks) {
     const segments = chain(random, block, rows);
     day.segments.push(...segments);
     blockRunning(random, block, day, segments);
+    trayFocus(trayRandom, block, day, segments);
   }
   return day;
 }
@@ -334,6 +363,7 @@ function collectionStartPlan(): PlanDay {
   const segments = chain(random, block);
   day.segments.push(...segments);
   blockRunning(random, block, day, segments);
+  trayFocus(seeded("timeline:collection-start:tray-focus"), block, day, segments);
   return day;
 }
 
@@ -401,8 +431,9 @@ function materialize(plan: PlanDay, dayStart: number, scale: number, cut: number
 // background software running all along: a lane would be one unbroken ribbon from morning to night and 未运行 would
 // never show. Real days are not like that, so on a collected day (and after the start on the collection day):
 //   - the two software with the most 专注 stay running all along (an editor and a browser usually do);
-//   - every other software with a 窗口 runs from a little before each of its windows to a while after it (a fixed
-//     lead and tail per software, 1 to 4 and 4 to 40 minutes), and is 未运行 in between when the pause is long;
+//   - every other software with a 窗口 or 专注 runs from a little before each of its windows and stretches of 专注
+//     to a while after (a fixed lead and tail per software, 1 to 4 and 4 to 40 minutes), and is 未运行 in between
+//     when the pause is long;
 //   - of the software that never has a 窗口, about a third stay on all along; the others start late, stop early or
 //     skip one of the recorded stretches;
 //   - except today around its busiest moment: whatever runs then keeps running from 5 to 20 minutes before it to 5
@@ -531,7 +562,7 @@ export function comeAndGo(raw: RawDay, from: number, keepRush = false): RawDay {
     const spans = runOf.get(key) ?? [];
     const rush = rushOf(key);
     if (rush) for (const span of spans) piece(span, Math.max(span.start, rush.start), Math.min(span.end, rush.end));
-    if (windows.length > 0) {
+    if (windows.length > 0 || focusSpans.has(key)) {
       const lead = (1 + 3 * roll(`${key}:lead`)) * MINUTE_MS;
       const tail = (4 + 36 * roll(`${key}:tail`)) * MINUTE_MS;
       const visits = joinSpans(

@@ -43,9 +43,9 @@ export interface RunPiece extends Interval {
 
 export interface RunningSoftware {
   key: string;
-  /** 运行: sessions ∪ window spans, joined within 1 s. */
+  /** 运行: sessions ∪ 窗口, joined within 1 s. */
   run: Interval[];
-  /** 窗口: the window spans. */
+  /** 窗口: the window spans ∪ the software's 专注 (from per-segment collection on), joined within 1 s. */
   windows: Interval[];
   /** 运行 cut into 窗口, 后台 and (before per-segment collection) undivided pieces, in time order. */
   pieces: RunPiece[];
@@ -198,15 +198,41 @@ export function parseTimeline(raw: TimelineSummary): TimelineDay {
     })),
   );
 
+  const focusByKey = new Map<string, Interval[]>();
+  for (const row of focusSegments) {
+    if (row.focusKey === null) continue;
+    const list = focusByKey.get(row.focusKey) ?? [];
+    list.push({ start: row.start, end: row.end });
+    focusByKey.set(row.focusKey, list);
+  }
+
+  // On the timeline 窗口 is a taskbar window or 专注 (docs/time-naming.md): a tray-only software in a fullscreen
+  // window has no window span but has the 专注. Its 专注 joins its window spans here, cut to the day and to
+  // per-segment collection; hidden software's 专注 has no key and stays out. A software in 专注 without a running
+  // entry gets one, so 运行 ⊇ 窗口 ⊇ 专注 holds for every software.
+  const focusFrom = Math.max(dayStart, segmentsFrom);
+  const focusWindows = (key: string): Interval[] => {
+    const out: Interval[] = [];
+    for (const span of focusByKey.get(key) ?? []) {
+      const start = Math.max(span.start, focusFrom);
+      const end = Math.min(span.end, dayEnd);
+      if (end > start) out.push({ start, end });
+    }
+    return out;
+  };
   const running = new Map<string, RunningSoftware>();
   const runSeconds = new Map<string, number>();
-  for (const entry of raw.running) {
-    const windows = union(entry.window_intervals.map(parseSpan));
-    const run = union([...entry.intervals.map(parseSpan), ...windows]);
+  const addRunning = (key: string, sessions: Interval[], spans: Interval[]) => {
+    const windows = union([...spans, ...focusWindows(key)]);
+    const run = union([...sessions, ...windows]);
     const pieces = splitPieces(run, windows, segmentsFrom);
-    running.set(entry.identity_key, { key: entry.identity_key, run, windows, pieces });
-    runSeconds.set(entry.identity_key, totalSeconds(run));
+    running.set(key, { key, run, windows, pieces });
+    runSeconds.set(key, totalSeconds(run));
+  };
+  for (const entry of raw.running) {
+    addRunning(entry.identity_key, entry.intervals.map(parseSpan), entry.window_intervals.map(parseSpan));
   }
+  for (const key of focusByKey.keys()) if (!running.has(key)) addRunning(key, [], []);
 
   const software = new Map<string, SoftwareInfo>();
   for (const entry of raw.software) {
@@ -222,14 +248,6 @@ export function parseTimeline(raw: TimelineSummary): TimelineDay {
   for (const row of segments) {
     if (row.focusKey !== null) focusSeconds.set(row.focusKey, (focusSeconds.get(row.focusKey) ?? 0) + row.seconds);
   }
-  const focusByKey = new Map<string, Interval[]>();
-  for (const row of focusSegments) {
-    if (row.focusKey === null) continue;
-    const list = focusByKey.get(row.focusKey) ?? [];
-    list.push({ start: row.start, end: row.end });
-    focusByKey.set(row.focusKey, list);
-  }
-
   const keys = new Set([...running.keys(), ...focusSeconds.keys(), ...software.keys()]);
   const order = [...keys].sort(
     (left, right) =>
