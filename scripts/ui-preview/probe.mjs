@@ -12,6 +12,8 @@
 //        --out <json>
 //   node scripts/ui-preview/probe.mjs frames --url <u> --size 1440x900 --scroll <selector> [--seconds 5] [--cpu 4]
 //        [[--date 2026-11-22] --time 22:01] [--headed] [--trace <json>] [--out <json>]
+//   node scripts/ui-preview/probe.mjs frames --url <u> --size 1440x900 --gesture drag|wheel --at <selector> [...]
+//   node scripts/ui-preview/probe.mjs frames --url <u> --size 1440x900 --gesture none [...]
 //
 // Viewport       Headless: the page is emulated at WxH (device scale --scale, default 1), with real scrollbars.
 //                --headed: the window is resized so its content area is WxH at the system display scale; the
@@ -47,6 +49,14 @@
 //                run (load it in the Performance panel); the compositor frames counted from it (DrawFrame, or
 //                presented PipelineReporter frames) win when they disagree with rAF. A trace with fewer than
 //                two frames is reported as `trace: null` with a warning.
+// --gesture      Instead of scrolling, frames drives real (DevTools) input at the middle of the --at element, one
+//                event every 8ms (a 125 Hz mouse) for the whole run, warm-up included: `drag` presses the left
+//                button there and moves it back and forth (6px a step, up to ±240px, a third of the element's
+//                width at most), `wheel` turns the wheel there (8 notches of deltaY +50, then 8 of −50, so the
+//                zoom keeps coming back), `none` sends nothing and only records (an animation the --eval
+//                started). The JSON then also says what element was hit at that point (`hit`).
+// --after <js>   frames only: evaluated like --eval once the run is over; its value is `after` in the JSON (e.g. what
+//                the gesture changed).
 // Output         stdout: one line per written file (`shot:`, `layout:`, `trace:`) and `eval:`; for frames the
 //                JSON result comes last. stderr: errors and warnings only. Layout and frames JSON start with the
 //                run info (url, size, date, time, scale; layout also now); compare runs on the other keys.
@@ -82,7 +92,10 @@ const LAYOUT_SELECTORS = [
 ];
 const VALUE_OPTIONS = new Set([
   "url", "size", "date", "time", "scale", "media", "eval", "out", "scroll", "seconds", "cpu", "trace", "settle", "hover",
+  "gesture", "at", "after",
 ]);
+const GESTURES = new Set(["drag", "wheel", "none"]);
+const INPUT_STEP_MS = 8;
 const TRACE_CATEGORIES = "devtools.timeline,disabled-by-default-devtools.timeline.frame";
 const WARM_UP_MS = 500;
 
@@ -156,7 +169,13 @@ function parseArgs(argv) {
   });
   if ((command === "shot" || command === "layout") && !options.out) throw new ProbeExit(1, "--out is required");
   if (command === "frames") {
-    if (!options.scroll) throw new ProbeExit(1, "--scroll <selector> is required");
+    if (options.gesture !== undefined) {
+      if (!GESTURES.has(options.gesture)) throw new ProbeExit(1, "--gesture must be drag, wheel or none");
+      if (options.scroll) throw new ProbeExit(1, "--gesture and --scroll do not go together");
+      if (options.gesture !== "none" && !options.at) throw new ProbeExit(1, `--gesture ${options.gesture} needs --at <selector>`);
+    } else if (!options.scroll) {
+      throw new ProbeExit(1, "--scroll <selector> (or --gesture) is required");
+    }
     options.seconds = options.seconds === undefined ? 5 : Number(options.seconds);
     if (options.cpu !== undefined) options.cpu = Number(options.cpu);
     if (!(options.seconds > 0) || (options.cpu !== undefined && !(options.cpu >= 1))) {
@@ -715,15 +734,63 @@ function traceFrames(trace) {
   return { source, ...summarize(intervals) };
 }
 
+/** --gesture drag|wheel: real input at `point` until `ms` have passed; returns how many events were sent. */
+async function driveInput(page, gesture, point, ms) {
+  const end = Date.now() + ms;
+  const { x, y } = point;
+  const mouse = (params) => page.send("Input.dispatchMouseEvent", params);
+  let sent = 0;
+  await mouse({ type: "mouseMoved", x, y });
+  if (gesture === "drag") {
+    const reach = Math.max(24, Math.min(240, point.width / 3));
+    let offset = 0;
+    let direction = 1;
+    await mouse({ type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    while (Date.now() < end) {
+      offset += 6 * direction;
+      if (offset >= reach) { offset = reach; direction = -1; } else if (offset <= -reach) { offset = -reach; direction = 1; }
+      await mouse({ type: "mouseMoved", x: x + offset, y, button: "left", buttons: 1 });
+      sent += 1;
+      await sleep(INPUT_STEP_MS);
+    }
+    await mouse({ type: "mouseReleased", x: x + offset, y, button: "left", buttons: 0, clickCount: 1 });
+  } else {
+    while (Date.now() < end) {
+      await mouse({ type: "mouseWheel", x, y, deltaX: 0, deltaY: Math.floor(sent / 8) % 2 === 0 ? 50 : -50 });
+      sent += 1;
+      await sleep(INPUT_STEP_MS);
+    }
+  }
+  return sent;
+}
+
 async function frames(page, options) {
-  const selector = JSON.stringify(options.scroll);
-  const metrics = await evaluate(page, `(() => {
-    const element = document.querySelector(${selector});
-    return element ? { scrollHeight: element.scrollHeight, clientHeight: element.clientHeight } : null;
-  })()`);
-  if (!metrics) throw new ProbeExit(1, `no element matches ${options.scroll}`);
-  if (metrics.scrollHeight <= metrics.clientHeight) {
-    throw new ProbeExit(1, `${options.scroll} does not scroll: scrollHeight ${metrics.scrollHeight} <= clientHeight ${metrics.clientHeight}`);
+  const gesture = options.gesture ?? "scroll";
+  const selector = JSON.stringify(options.scroll ?? null);
+  let metrics = null;
+  if (gesture === "scroll") {
+    metrics = await evaluate(page, `(() => {
+      const element = document.querySelector(${selector});
+      return element ? { scrollHeight: element.scrollHeight, clientHeight: element.clientHeight } : null;
+    })()`);
+    if (!metrics) throw new ProbeExit(1, `no element matches ${options.scroll}`);
+    if (metrics.scrollHeight <= metrics.clientHeight) {
+      throw new ProbeExit(1, `${options.scroll} does not scroll: scrollHeight ${metrics.scrollHeight} <= clientHeight ${metrics.clientHeight}`);
+    }
+  }
+  let point = null;
+  if (gesture === "drag" || gesture === "wheel") {
+    point = await evaluate(page, `(() => {
+      const element = document.querySelector(${JSON.stringify(options.at)});
+      const box = element?.getBoundingClientRect();
+      if (!box || box.width <= 0 || box.height <= 0) return null;
+      const x = box.left + box.width / 2;
+      const y = box.top + box.height / 2;
+      const hit = document.elementFromPoint(x, y);
+      const name = hit ? (typeof hit.className === "string" ? hit.className : hit.className?.baseVal ?? "") : null;
+      return { x, y, width: box.width, hit: hit ? hit.tagName.toLowerCase() + (name ? "." + name.trim().split(/\\s+/).join(".") : "") : null };
+    })()`);
+    if (!point) throw new ProbeExit(1, `--at: nothing to aim at ${options.at}`);
   }
   if (options.cpu) await page.send("Emulation.setCPUThrottlingRate", { rate: options.cpu });
 
@@ -733,8 +800,8 @@ async function frames(page, options) {
     await page.send("Tracing.start", { categories: TRACE_CATEGORIES, transferMode: "ReturnAsStream" });
   }
 
-  const run = await evaluate(page, `new Promise((done) => {
-    const element = document.querySelector(${selector});
+  await evaluate(page, `(window.__gstProbeRun = new Promise((done) => {
+    const element = ${selector} === null ? null : document.querySelector(${selector});
     const loaf = [];
     let observer = null;
     let runStart = Infinity;
@@ -761,11 +828,13 @@ async function frames(page, options) {
         intervals.push(now - last);
         last = now;
       }
-      const max = element.scrollHeight - element.clientHeight;
-      let next = element.scrollTop + 8 * direction;
-      if (next >= max) { next = max; direction = -1; }
-      else if (next <= 0) { next = 0; direction = 1; }
-      element.scrollTop = next;
+      if (element) {
+        const max = element.scrollHeight - element.clientHeight;
+        let next = element.scrollTop + 8 * direction;
+        if (next >= max) { next = max; direction = -1; }
+        else if (next <= 0) { next = 0; direction = 1; }
+        element.scrollTop = next;
+      }
       if (last === null || now < end) {
         requestAnimationFrame(step);
         return;
@@ -777,7 +846,11 @@ async function frames(page, options) {
       }, 300);
     };
     requestAnimationFrame(step);
-  })`);
+  }), true)`);
+  const inputMs = WARM_UP_MS + options.seconds * 1000 + 200;
+  const inputEvents = point ? await driveInput(page, gesture, point, inputMs) : 0;
+  const run = await evaluate(page, "window.__gstProbeRun");
+  const after = options.after ? await evaluate(page, options.after) : undefined;
 
   let trace = null;
   if (tracing) {
@@ -794,9 +867,12 @@ async function frames(page, options) {
     ...runInfo(options),
     ...summarize(run.intervals),
     loafOver50ms: run.loafSupported ? run.loaf.length : null,
+    loafMaxMs: run.loafSupported && run.loaf.length ? Math.round(Math.max(...run.loaf)) : null,
     trace,
-    scrollHeight: metrics.scrollHeight,
-    clientHeight: metrics.clientHeight,
+    gesture,
+    ...(after !== undefined ? { after } : {}),
+    ...(metrics ? { scrollHeight: metrics.scrollHeight, clientHeight: metrics.clientHeight } : {}),
+    ...(point ? { at: options.at, hit: point.hit, inputEvents, inputHz: Math.round(inputEvents / (inputMs / 1000)) } : {}),
     mode: options.headed ? "headed" : "headless",
     cpu: options.cpu ?? 1,
     seconds: options.seconds,

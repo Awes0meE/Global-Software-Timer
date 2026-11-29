@@ -221,12 +221,17 @@ const pageLabels: Record<string, string> = {
 const targetPage = pageLabels[params.get("page") ?? ""];
 const targetDialog = params.get("dialog");
 
-function clickWhenReady(find: () => HTMLElement | undefined, attempts = 40) {
+/**
+ * Clicks what `find` finds as soon as it is there (polled every 100ms, for up to 15s: a cold dev server under a
+ * full set of probes can take several seconds to show a page), then calls `then`.
+ */
+function clickWhenReady(find: () => HTMLElement | undefined, then?: () => void, attempts = 150) {
   const element = find();
   if (element) {
     element.click();
+    then?.();
   } else if (attempts > 0) {
-    window.setTimeout(() => clickWhenReady(find, attempts - 1), 100);
+    window.setTimeout(() => clickWhenReady(find, then, attempts - 1), 100);
   }
 }
 
@@ -291,9 +296,7 @@ if (targetPage === "时间轴" && morphT !== null && morphDir === "open") {
   morphHold.current = { direction: "open", p: morphT };
   clickWhenReady(() => document.querySelector<HTMLElement>(".tl-key:not([aria-disabled])") ?? undefined);
 } else if (targetPage === "时间轴" && (replayView || morphT !== null)) {
-  clickWhenReady(() => document.querySelector<HTMLElement>(".tl-key:not([aria-disabled])") ?? undefined);
-  whenOpening(pressEscape);
-  whenReplayShown(() => {
+  const shown = () => {
     if (morphT !== null) {
       window.setTimeout(() => {
         morphHold.current = { direction: "close", p: morphT };
@@ -303,7 +306,16 @@ if (targetPage === "时间轴" && morphT !== null && morphDir === "open") {
     }
     if (replayAt) seekDialTo(Number(replayAt[1]), Number(replayAt[2]));
     if (params.get("playing") === "1") document.querySelector<HTMLElement>(".tl-rp-play")?.click();
-  });
+  };
+  // Esc and the wait for 回放 start with the click itself: watched for on their own clocks they could give up before
+  // a slow page showed the key (the train then played in full, and 回放 came seconds late).
+  clickWhenReady(
+    () => document.querySelector<HTMLElement>(".tl-key:not([aria-disabled])") ?? undefined,
+    () => {
+      whenOpening(pressEscape);
+      whenReplayShown(shown);
+    },
+  );
 }
 
 if (targetDialog === "add") {
