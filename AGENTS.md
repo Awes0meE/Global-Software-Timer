@@ -218,6 +218,10 @@ v0.4.10 additionally includes:
 
 - Hotfix: `migrate()` ensures the in-place `daily_software_runtime_usage` columns (including `tray_seconds`) on every start, not only when building a database from version 0. A column added without a schema bump must be added on this path and tested against a database built by the previous release.
 
+v0.4.11 additionally includes:
+
+- Fix: the `后台` past-day strip reads `当日 CPU 时间`, `当日出现`, `峰值进程数`, `峰值内存`. `峰值进程数` replaces `当日后台时长`, which added up every background software's running time into some two thousand hours. Never add up per-software durations into one figure: software run at the same time, so the total is no length of time. Frontend only; no tracking, metric or schema change (still schema 3).
+
 v0.1 excludes:
 
 - macOS implementation.

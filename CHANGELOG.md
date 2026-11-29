@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.4.11 - 2026-11-29
 
 - Fix: on the `后台` page, a past day's strip showed `当日后台时长` as some two thousand hours. It added up the background time of every background software of that day (about 150 of them, some 14 hours each), and that total is no length of time. The strip shows `峰值进程数` there instead: each software's highest process count of the day, added up like `峰值内存` beside it, and explained in the same `?` bubble. The `当日后台时长` column of the table, one figure per software, is unchanged, and so is what GST records.
 

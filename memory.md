@@ -14,7 +14,7 @@ Last updated: 2026-11-28
 - App mark: a skeuomorphic wall clock (steel bezel, ivory dial, 10:10 hands, orange second hand). `scripts/brand/build-clock-mark.py` writes `src/assets/gst-clock.svg` and `gst-clock-small.svg`; `scripts/brand/build-icons.py` rasterises them into `src-tauri/icons/` (also the tray icon) with headless Edge and Pillow.
 - Theme: 跟随系统 / 浅色 / 深色, default follows Windows. Since v0.4.4 the accent (`ui.accent`, default 蓝) and the e-ink palette (`ui.eink`, default 极光) are user choices on top of the theme; the first frame paints them from the validated localStorage entry `gst.appearance`. Stored as `ui.theme` in SQLite `app_settings`; the native title bar follows through the window `setTheme` permission; `localStorage` key `gst.theme` only caches the last choice to avoid a first-frame flash.
 - Default Chinese duration format: decimal hours with one fractional digit, for example `8.3小时` or `0.7小时`. The 2026-06-06 duration-format setting adds an optional concrete-minute display such as `8小时35分钟`.
-- Latest published release: `v0.4.10` (2026-11-28); publication is gated by complete Windows checks and installer builds.
+- Latest published release: `v0.4.11` (2026-11-29); publication is gated by complete Windows checks and installer builds.
 - v0.1.2 adds a Settings page with startup-at-login and close-window behavior controls.
 - Startup at login defaults to enabled in v0.1.2, uses the current-user autostart mechanism, and does not require administrator permission.
 - First window close still asks whether to exit or minimize to tray; the choice is saved automatically and can be changed later in Settings.
@@ -115,6 +115,8 @@ Last updated: 2026-11-28
 
 ## Current Repository State
 
+- Version `0.4.11` fixes one reading: the `后台` past-day strip summed every background software's running time into `当日后台时长` (about 150 entries of some 14 hours each, so some 2000 hours a day since v0.4.2). The strip shows `峰值进程数` instead (the sum of each software's peak process count, like `峰值内存`). Frontend only; the stored data was never wrong. Lesson: do not add up per-software durations into one figure; software run at the same time.
+  - Developed on branch `feat/v0.4.11` (worktree `.worktrees/v0.4.11`).
 - Version `0.4.10` is a hotfix: v0.4.9 added `tray_seconds` only in `create_baseline_schema` (version 0), so every database upgraded from v0.4.8 lacked it and every tracker tick failed. `migrate()` now runs `ensure_daily_software_runtime_usage_columns` on every start. Lesson: an in-place column must be added outside the version-0 path and tested on a database built by the previous release.
   - Developed on branch `feat/v0.4.10` (worktree `.worktrees/v0.4.10`).
 - Version `0.4.9` is user-feedback polish after installing 0.4.8: the time naming spec, `tray_seconds`, the `今日分布` glow and nudge, the heatmap spread and the `设置` readings.
@@ -161,6 +163,7 @@ Last updated: 2026-11-28
 
 ## Release State
 
+- `v0.4.11` (2026-11-29): the `后台` past-day strip shows `峰值进程数` instead of the summed `当日后台时长`; frontend only, schema 3, no tracking change.
 - `v0.4.10` (2026-11-28): hotfix, databases upgraded to v0.4.9 get the missing `tray_seconds` column, so recording works again; schema 3, no other change.
 - `v0.4.9` (2026-11-28): one name per time (`docs/time-naming.md`), 窗口运行 / 后台运行 status, `tray_seconds` recorded inside background time, the dark `今日分布` glow with a half-pixel nudge for red and yellow, heatmap 30% to 10 hours, larger `设置` readings; schema 3 with one added column.
 - `v0.4.8` (2026-11-27): motion (in-place dissolves, gliding keys, dialog and popover exits), `动画速度`, quick reads without a dim, the Oxanium number font; schema 3, no tracking or metric change.
