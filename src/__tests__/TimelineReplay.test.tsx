@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { Profiler } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TimelineReplay } from "../components/TimelineReplay";
-import { R_RING, polar, ringInViewport } from "../timeline/dial";
+import { TowerHand } from "../components/TowerHand";
+import { DIAL_UNITS, HAND_HEAD, HAND_REACH, HAND_ROOT, HAND_STEM, R_RING, polar, ringInViewport } from "../timeline/dial";
 import type { TimelineDay } from "../timeline/model";
 import { colorProperty } from "../timeline/palette";
 import { allRules } from "./support/css";
@@ -108,6 +109,19 @@ describe("TimelineReplay readout", () => {
     expect(lit).toEqual([36, 37, 38, 39, 40, 41, 42, 43]);
     expect(document.querySelectorAll("rect.tl-rp-bar.is-idle")).toHaveLength(2);
     expect(handDeg()).toBeCloseTo((10.8 / 24) * 360, 2);
+    // The hand is TowerHand's dial cut at the dial's size (TowerHand.test.tsx checks that cut against the mock),
+    // with the head in its own metal.
+    const drawn = document.querySelector(".tl-rp-hand .tl-hand")!;
+    const dialCut = render(
+      <TowerHand size={DIAL_UNITS} reach={HAND_REACH} root={HAND_ROOT} head={HAND_HEAD} stem={HAND_STEM} cut="dial" />,
+      { container: document.createElement("div") },
+    ).container.querySelector(".tl-hand")!;
+    const shapes = (svg: Element) =>
+      Array.from(svg.querySelectorAll(".tl-hand-metal path, .tl-hand-metal rect, mask path")).map((node) => node.outerHTML);
+    expect(shapes(drawn)).toEqual(shapes(dialCut));
+    const headFill = /^url\(#(.+)\)$/.exec(drawn.querySelector(".tl-hand-metal > g")?.getAttribute("fill") ?? "")?.[1];
+    expect(headFill).toMatch(/-head-metal$/);
+    expect(drawn.querySelector(`linearGradient[id="${headFill}"]`)).toBeTruthy();
   });
 
   it("follows the duration format", () => {
@@ -136,6 +150,30 @@ describe("TimelineReplay playback", () => {
     fireEvent.keyDown(document.body, { key: " " });
     expect(play()).toHaveAttribute("aria-pressed", "true");
     expect(screenText()).toContain("播放中");
+  });
+
+  it("gives the hand a layer of its own only while the engine turns it or the pointer holds it", async () => {
+    // The dial hears the engine turn the hand through a MutationObserver: its records come in microtasks.
+    const flow = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    setup();
+    await flow(4000);
+    expect(dial()).not.toHaveAttribute("data-moving");
+    fireEvent.click(play());
+    await flow(500);
+    expect(dial()).toHaveAttribute("data-moving", "");
+    fireEvent.click(play());
+    await flow(4000);
+    expect(dial()).not.toHaveAttribute("data-moving");
+    // A key's step glides the hand over, and the layer goes once it has landed.
+    fireEvent.keyDown(dial(), { key: "ArrowUp" });
+    await flow(50);
+    expect(dial()).toHaveAttribute("data-moving", "");
+    await flow(4000);
+    expect(dial()).not.toHaveAttribute("data-moving");
+    const layered = allRules()
+      .filter((rule) => rule.declarations["will-change"] === "transform" && rule.selectors.some((selector) => selector.includes(".tl-rp-hand")))
+      .flatMap((rule) => rule.selectors);
+    expect(layered.sort()).toEqual([".tl-rp-dial[data-drag] .tl-rp-hand", ".tl-rp-dial[data-moving] .tl-rp-hand"]);
   });
 
   it("plays at the speed picked", () => {

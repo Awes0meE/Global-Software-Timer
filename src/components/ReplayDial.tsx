@@ -1,5 +1,6 @@
 import {
   memo,
+  useEffect,
   useId,
   useLayoutEffect,
   useMemo,
@@ -253,13 +254,14 @@ const Numerals = memo(function Numerals({ day }: { day: TimelineDay }) {
 });
 
 // ---------------------------------------------------------------------------------------------------------------
-// The hand: the same tower-clock hand as the 回放 key, straight out of the hub's edge, its spade short of the bars
+// The hand: the 回放 key's tower-clock hand in the dial's finer cut, straight out of the hub's edge, its spade short
+// of the bars
 
 const HandLayer = memo(function HandLayer({ handRef }: { handRef: RefObject<HTMLDivElement> }) {
   return (
     <div className="tl-rp-hand-layer" data-rv="hand" data-replay-core="hand" aria-hidden="true">
       <div className="tl-rp-hand" ref={handRef}>
-        <TowerHand size={DIAL_UNITS} reach={HAND_REACH} root={HAND_ROOT} head={HAND_HEAD} stem={HAND_STEM} />
+        <TowerHand size={DIAL_UNITS} reach={HAND_REACH} root={HAND_ROOT} head={HAND_HEAD} stem={HAND_STEM} cut="dial" />
       </div>
     </div>
   );
@@ -657,6 +659,34 @@ export function ReplayDial({ day, engine, moment, playing, durationFormat }: Rep
     return () => engine.attachDial(null);
   }, [engine, byCell]);
   useLayoutEffect(() => engine.setSliderTitle(moment.title), [engine, moment.title]);
+
+  // While the engine turns the hand (playback, a drag, a glide or sweep, the entrance's swing) the dial carries
+  // `data-moving` and the hand turns as a layer of its own; once the engine's loop stops it is drawn from its
+  // outline again, as crisp at rest as the mock's.
+  useEffect(() => {
+    const root = rootRef.current;
+    const hand = handRef.current;
+    if (!root || !hand || typeof MutationObserver === "undefined") return;
+    let frame = 0;
+    const watch = () => {
+      if (engine.running || root.dataset.drag !== undefined) {
+        frame = requestAnimationFrame(watch);
+        return;
+      }
+      frame = 0;
+      delete root.dataset.moving;
+    };
+    const observer = new MutationObserver(() => {
+      root.dataset.moving = "";
+      if (frame === 0) frame = requestAnimationFrame(watch);
+    });
+    observer.observe(hand, { attributes: true, attributeFilter: ["style"] });
+    return () => {
+      observer.disconnect();
+      if (frame !== 0) cancelAnimationFrame(frame);
+      delete root.dataset.moving;
+    };
+  }, [engine]);
 
   const where = (event: ReactPointerEvent<HTMLDivElement>) => {
     const box = event.currentTarget.getBoundingClientRect();

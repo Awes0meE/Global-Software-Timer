@@ -366,6 +366,12 @@
   position: absolute;
   inset: 0;
   transform-origin: 50% 50%;
+}
+
+/* A layer of its own only while the engine turns the hand (ReplayDial sets data-moving) or the pointer holds it: at
+   rest it is drawn from its outline, as crisp as the mock's, not resampled from a turned bitmap. */
+.tl-rp-dial[data-moving] .tl-rp-hand,
+.tl-rp-dial[data-drag] .tl-rp-hand {
   will-change: transform;
 }
 
