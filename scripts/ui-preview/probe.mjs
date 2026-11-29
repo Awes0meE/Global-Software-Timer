@@ -7,7 +7,7 @@
 //
 //   node scripts/ui-preview/probe.mjs shot   --url <u> --size 1440x900 [[--date 2026-11-22] --time 22:01] [--scale 1.25]
 //        [--media forced-colors=active] [--media prefers-reduced-transparency=reduce] [--eval "<js>"] [--focus]
-//        [--settle 600] --out <png>
+//        [--hover <selector>] [--settle 600] --out <png>
 //   node scripts/ui-preview/probe.mjs layout --url <u> --size 1180x760 [[--date 2026-11-22] --time 22:01] [--eval "<js>"]
 //        --out <json>
 //   node scripts/ui-preview/probe.mjs frames --url <u> --size 1440x900 --scroll <selector> [--seconds 5] [--cpu 4]
@@ -35,6 +35,9 @@
 //                feature that matchMedia does not report fails.
 // --focus        Emulates a focused page, so `el.focus()` in --eval matches :focus and :focus-visible (a
 //                headless page is otherwise never focused and no focus ring is drawn).
+// --hover <sel>  After --eval, moves the real (DevTools) mouse onto the middle of the first element the selector
+//                finds, so :hover applies, and waits 1500ms for hover transitions to settle. A selector that
+//                finds nothing (or nothing with a size) fails the run.
 // Errors         Exceptions, console.error and browser log errors (failed resource loads, CSP and other
 //                security errors; not the browser's own /favicon.ico request) are collected and printed to
 //                stderr at the end; any of them means exit 2.
@@ -78,7 +81,7 @@ const LAYOUT_SELECTORS = [
   ".lcd-ghost b", ".lcd-ghost small", ".lcd-dial", ".paper", ".ach-plate", ".toggle", ".segmented-option",
 ];
 const VALUE_OPTIONS = new Set([
-  "url", "size", "date", "time", "scale", "media", "eval", "out", "scroll", "seconds", "cpu", "trace", "settle",
+  "url", "size", "date", "time", "scale", "media", "eval", "out", "scroll", "seconds", "cpu", "trace", "settle", "hover",
 ]);
 const TRACE_CATEGORIES = "devtools.timeline,disabled-by-default-devtools.timeline.frame";
 const WARM_UP_MS = 500;
@@ -537,7 +540,21 @@ async function openPage(edge, options, errors) {
       errors.push(`eval: ${error.message}`);
     }
   }
+  if (options.hover) await hover(page, options.hover);
   return page;
+}
+
+async function hover(page, selector) {
+  const point = await evaluate(page, `(() => {
+    const element = document.querySelector(${JSON.stringify(selector)});
+    const box = element?.getBoundingClientRect();
+    return box && box.width > 0 && box.height > 0 ? { x: box.left + box.width / 2, y: box.top + box.height / 2 } : null;
+  })()`);
+  if (!point) throw new ProbeExit(1, `--hover: nothing to hover at ${selector}`);
+  // From the corner first, so the element sees the pointer arrive.
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 0, y: 0 });
+  await page.send("Input.dispatchMouseEvent", { type: "mouseMoved", x: point.x, y: point.y });
+  await sleep(1500);
 }
 
 function writeOut(file, data) {

@@ -159,6 +159,10 @@ describe("glass and e-ink limits", () => {
       ".status-badge.background .lamp",
       ".pen-lamp",
       ".tl-track-now",
+      // The replay dial's 此刻 dot and label (v0.5.0 回放页): the same live edge, on the dial's scale.
+      ".tl-rp-now-label",
+      ".tl-rp-now-halo",
+      ".tl-rp-now-dot",
     ];
     const users = selectorsUsing(SIGNAL);
     expect(users.length).toBeGreaterThan(0);

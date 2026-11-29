@@ -5,7 +5,7 @@
  * Wording follows `docs/time-naming.md`.
  */
 import { formatClock } from "../i18n";
-import type { DayBounds, Viewport } from "./geometry";
+import type { DayBounds } from "./geometry";
 import type { TimelineSummary } from "../api";
 
 export type DayStatus = "before_collection" | "collection_started" | "collected";
@@ -93,11 +93,6 @@ const LIVE_EDGE_MS = 10_000;
 const DAY_MS = 86_400_000;
 const MIX_COLORS = 7;
 
-/** Spans longer than this list only the top lanes. */
-export const LANE_COLLAPSE_SPAN_MS = 8 * 3_600_000;
-export const LANE_TOP_COUNT = 6;
-/** Spans up to this mark focus segments with their start and end. */
-export const SEGMENT_LABEL_MAX_SPAN_MS = 1.5 * 3_600_000;
 export const DOCK_MAX_ICONS = 9;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -307,15 +302,7 @@ function lastCovering(items: Interval[], maxEnd: number[], t: number): number {
   return -1;
 }
 
-/** The segment under the playhead; after a clock rollback, the last one covering it. */
-export function segmentAt(day: TimelineDay, t: number): Segment | null {
-  const index = lastCovering(day.segments, day.segmentMaxEnd, t);
-  return index < 0 ? null : day.segments[index];
-}
-
 const covers = (intervals: Interval[], t: number) => intervals.some((span) => span.start <= t && t < span.end);
-const intersects = (intervals: Interval[] | undefined, a: number, b: number) =>
-  intervals?.some((span) => span.start < b && span.end > a) ?? false;
 
 function overlapSeconds(intervals: Interval[], a: number, b: number): number {
   let total = 0;
@@ -342,21 +329,30 @@ function shareOf(segment: Interval & { seconds: number }, a: number, b: number, 
 // ---------------------------------------------------------------------------------------------------------------
 // Clocks
 
-/** `HH:MM:SS`, `24:00:00` at the day's end, and the UTC offset on a wall-clock time a 25-hour day repeats. */
-export function formatReadoutClock(day: TimelineDay, t: number): string {
-  if (t === day.dayEnd) return "24:00:00";
-  const text = formatClock(t, true);
+/**
+ * The readout's clock in two parts: `HH:MM:SS` (`24:00:00` at the day's end), and on a wall-clock time a 25-hour
+ * day repeats the UTC offset that tells the two apart (`−04:00`), else null.
+ */
+export function readoutClockParts(day: TimelineDay, t: number): { time: string; zone: string | null } {
+  if (t === day.dayEnd) return { time: "24:00:00", zone: null };
+  const time = formatClock(t, true);
   const repeat = day.dayEnd - day.dayStart - DAY_MS;
   const repeated =
     repeat > 0 &&
-    ((t - repeat >= day.dayStart && formatClock(t - repeat, true) === text) ||
-      (t + repeat < day.dayEnd && formatClock(t + repeat, true) === text));
-  if (!repeated) return text;
+    ((t - repeat >= day.dayStart && formatClock(t - repeat, true) === time) ||
+      (t + repeat < day.dayEnd && formatClock(t + repeat, true) === time));
+  if (!repeated) return { time, zone: null };
   const offset = -new Date(t).getTimezoneOffset();
   const sign = offset < 0 ? "−" : "+";
   const hours = String(Math.floor(Math.abs(offset) / 60)).padStart(2, "0");
   const minutes = String(Math.abs(offset) % 60).padStart(2, "0");
-  return `${text} (UTC${sign}${hours}:${minutes})`;
+  return { time, zone: `${sign}${hours}:${minutes}` };
+}
+
+/** `HH:MM:SS`, `24:00:00` at the day's end, and the UTC offset on a wall-clock time a 25-hour day repeats. */
+export function formatReadoutClock(day: TimelineDay, t: number): string {
+  const { time, zone } = readoutClockParts(day, t);
+  return zone === null ? time : `${time} (UTC${zone})`;
 }
 
 /** The ledger title's range, `09:00 – 15:00`; the day's end reads 24:00. */
@@ -402,36 +398,6 @@ export function runningSteps(day: TimelineDay): { steps: RunStep[]; max: number 
     else steps.push({ start: time, end: next, count });
   });
   return { steps, max };
-}
-
-export interface LaneSelection {
-  keys: string[];
-  /** Software in view left out of the lanes (spans over 8 hours). */
-  more: number;
-  /** `+N 个`, or null when nothing is left out. */
-  moreLabel: string | null;
-  collapsed: boolean;
-}
-
-/**
- * The lanes for a window: every software running (or focused) in view, by the day's 专注; above 8 hours only
- * the top 6 of those, the rest counted as `+N 个`.
- */
-export function lanesForView(day: TimelineDay, view: Viewport): LaneSelection {
-  const inView = day.order.filter(
-    (key) =>
-      intersects(day.running.get(key)?.run, view.start, view.end) ||
-      intersects(day.focusByKey.get(key), view.start, view.end),
-  );
-  const collapsed = view.end - view.start > LANE_COLLAPSE_SPAN_MS;
-  const keys = collapsed ? inView.slice(0, LANE_TOP_COUNT) : inView;
-  const more = inView.length - keys.length;
-  return { keys, more, moreLabel: more > 0 ? `+${more} 个` : null, collapsed };
-}
-
-/** Whether focus segments carry `HH:MM:SS` start and end labels at this span (when they fit). */
-export function segmentLabelsShown(spanMs: number): boolean {
-  return spanMs <= SEGMENT_LABEL_MAX_SPAN_MS;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -664,15 +630,6 @@ export function blanksForDay(day: TimelineDay): Blank[] {
   if (limit < day.dayEnd) blanks.push({ kind: "future", start: limit, end: day.dayEnd, label: "还没到", hint: null });
   blankCache.set(day, blanks);
   return blanks;
-}
-
-/** The blanks worth drawing: at least one physical pixel wide inside the view. */
-export function visibleBlanks(blanks: Blank[], view: Viewport, cssWidth: number, dpr: number): Blank[] {
-  const span = view.end - view.start;
-  return blanks.filter((blank) => {
-    const visible = Math.min(blank.end, view.end) - Math.max(blank.start, view.start);
-    return visible > 0 && (visible * cssWidth * dpr) / span >= 1;
-  });
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import { clearPageReads } from "../pageReads";
 import { autoFit } from "../timeline/dayShape";
 import { initialPlayhead, parseTimeline, windowRangeLabel } from "../timeline/model";
 import { paletteProperties } from "../timeline/palette";
+import { allRules } from "./support/css";
 
 // The preview's synthetic days (not real usage records), read at a fixed instant.
 const NOW = new Date(2026, 10, 28, 22, 1, 30);
@@ -85,11 +86,12 @@ describe("TimelinePage", () => {
 
     expect(reads).toEqual([{ date: TODAY, includeHidden: false }]);
     const main = document.getElementById("timeline-content")!;
-    // The hero on top, then 全天轨迹, then 视窗台账.
-    const panels = Array.from(main.children).map((node) => node.getAttribute("aria-label") ?? node.querySelector("h2")?.textContent);
+    // The main view: the hero on top, then 全天轨迹, then 视窗台账.
+    const view = main.querySelector(".tl-stack > .tl-view-track")!;
+    const panels = Array.from(view.children).map((node) => node.getAttribute("aria-label") ?? node.querySelector("h2")?.textContent);
     expect(panels).toEqual(["当日概况", "全天轨迹", "视窗台账"]);
-    // The hero's 回放 key waits for the replay page.
-    expect(screen.getByRole("button", { name: "回放" })).toHaveAttribute("aria-disabled", "true");
+    // The hero's 回放 key opens the replay page.
+    expect(screen.getByRole("button", { name: "回放" })).not.toHaveAttribute("aria-disabled");
     // The zoom selector sits in the header slot, 自动 first.
     const selector = within(slot).getByRole("radiogroup", { name: "缩放" });
     expect(within(selector).getAllByRole("radio").map((radio) => radio.textContent)).toEqual([
@@ -343,6 +345,127 @@ describe("TimelinePage", () => {
     renderPage({ date: YESTERDAY, onInvalidDate });
     await flush();
     expect(onInvalidDate).toHaveBeenCalledTimes(1);
+  });
+});
+
+// Under 减少动画 the views dissolve (the train, TimelineMorph, has its own tests in TimelineMorph.test.tsx).
+describe("TimelinePage 回放", () => {
+  beforeEach(() => {
+    document.documentElement.dataset.motion = "reduced";
+  });
+
+  afterEach(() => {
+    delete document.documentElement.dataset.motion;
+  });
+
+  const view = (name: string) => document.querySelector(`.tl-stack > .tl-view-${name}`);
+  const replayClock = () => document.querySelector(".tl-rp-s-time")?.textContent;
+
+  it("swaps the main view for the replay from the 回放 key and back with 返回时间轴, in a dissolve", async () => {
+    const { slot } = renderPage();
+    await flush();
+    // The replay starts where the page's playhead is.
+    fireEvent.keyDown(screen.getByRole("slider", { name: "全天轨迹" }), { key: "ArrowLeft" });
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    // On the way both views are there, neither takes input.
+    expect(document.getElementById("timeline-content")).toHaveAttribute("data-stage", "opening");
+    expect(view("track")).toHaveAttribute("inert");
+    expect(view("replay")).toHaveAttribute("inert");
+    // No train under 减少动画.
+    expect(document.querySelector(".tl-morph")).toBeNull();
+    await flush(300);
+    expect(document.getElementById("timeline-content")).toHaveAttribute("data-stage", "replay");
+    expect(view("track")).toBeNull();
+    expect(view("replay")).not.toHaveAttribute("inert");
+    expect(screen.getByRole("region", { name: "回放表盘" })).toBeTruthy();
+    // The dissolve brought the page in as a whole: no entrance of its own.
+    expect(document.querySelector(".tl-replay")).toHaveAttribute("data-reveal", "shown");
+    expect(replayClock()).toBe("22:00:30");
+    expect(document.activeElement).toBe(document.querySelector(".tl-replay"));
+    // The zoom keys keep their place in the header, unseen and out of reach.
+    const keys = slot.querySelector(".tl-zoom-keys")!;
+    expect(keys).toHaveAttribute("data-off");
+    expect(keys).toHaveAttribute("inert");
+
+    // A quarter hour back in the replay; the page keeps where the hand stopped.
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    fireEvent.click(screen.getByRole("button", { name: "返回时间轴" }));
+    expect(document.getElementById("timeline-content")).toHaveAttribute("data-stage", "closing");
+    await flush(300);
+    expect(document.getElementById("timeline-content")).toHaveAttribute("data-stage", "track");
+    expect(view("replay")).toBeNull();
+    expect(playheadSeconds()).toBe(21 * 3600 + 45 * 60 + 30);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "回放" }));
+    expect(keys).not.toHaveAttribute("data-off");
+    expect(keys).not.toHaveAttribute("inert");
+  });
+
+  it("returns with Esc", async () => {
+    renderPage();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    await flush(300);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await flush(300);
+    expect(view("track")).not.toBeNull();
+    expect(view("replay")).toBeNull();
+  });
+
+  it("holds the main view where it was scrolled and as wide as it was, and scrolls back there on return", async () => {
+    renderPage();
+    await flush();
+    const main = document.getElementById("timeline-content")!;
+    // jsdom lays nothing out: the page as the 1180×760 preview has it, scrolled 120px, its scrollbar 10px wide.
+    Object.defineProperty(main, "offsetWidth", { configurable: true, value: 1100 });
+    Object.defineProperty(main, "clientWidth", { configurable: true, value: 1090 });
+    Object.defineProperty(main, "scrollTop", { configurable: true, writable: true, value: 120 });
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    expect(main.scrollTop).toBe(0);
+    expect(view("track")).toHaveStyle({ top: "-120px", right: "10px" });
+    await flush(300);
+    fireEvent.click(screen.getByRole("button", { name: "返回时间轴" }));
+    expect(view("track")).toHaveStyle({ top: "-120px", right: "10px" });
+    await flush(300);
+    expect(main).toHaveAttribute("data-stage", "track");
+    expect((view("track") as HTMLElement).style.top).toBe("");
+    expect(main.scrollTop).toBe(120);
+  });
+
+  it("keeps no transition on the page or its stack, so no layout is held for a frame on the way", () => {
+    const own = (selector: string) =>
+      allRules().filter((rule) => rule.atRules.length === 0 && rule.selectors.includes(selector)).map((rule) => rule.declarations);
+    for (const selector of [".timeline-page", ".tl-stack"]) expect(own(selector)).toContainEqual(expect.objectContaining({ transition: "none" }));
+  });
+
+  it("ignores the key while already on the way", async () => {
+    renderPage();
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    await flush(300);
+    expect(document.getElementById("timeline-content")).toHaveAttribute("data-stage", "replay");
+    expect(document.querySelectorAll(".tl-replay")).toHaveLength(1);
+  });
+});
+
+// Without 减少动画, but with no 专注 band to draw a train from.
+describe("TimelinePage 回放 of an empty day", () => {
+  it("dissolves at once, both ways, with no train", async () => {
+    answer = async ({ date, includeHidden }) => timelineSummary(date, includeHidden, HIDDEN, { empty: true, stress: false });
+    renderPage();
+    await flush();
+    const main = document.getElementById("timeline-content")!;
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    expect(main).toHaveAttribute("data-stage", "opening");
+    expect(main).not.toHaveAttribute("data-morph-dir");
+    expect(document.querySelector(".tl-replay")).toHaveAttribute("data-reveal", "shown");
+    await flush(300);
+    expect(main).toHaveAttribute("data-stage", "replay");
+    expect(document.querySelector(".tl-morph")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "返回时间轴" }));
+    expect(main).not.toHaveAttribute("data-morph-dir");
+    await flush(300);
+    expect(main).toHaveAttribute("data-stage", "track");
   });
 });
 

@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { getTimelineSummary, TIMELINE_INVALID_DATE, type DurationFormat } from "../api";
-import { useContentSwap, useSelectionGlide } from "../motion";
+import { motionReduced, useContentSwap, useSelectionGlide } from "../motion";
 import { pageReads } from "../pageReads";
 import { autoFit } from "../timeline/dayShape";
 import {
@@ -13,12 +13,31 @@ import {
   type ZoomPresetId,
 } from "../timeline/geometry";
 import { initialPlayhead, isEmptyDay, parseTimeline, type TimelineDay } from "../timeline/model";
+import {
+  MORPH_DISSOLVE_MS,
+  morphHold,
+  phaseAt,
+  revealProgress,
+  type MorphDirection,
+  type MorphPhase,
+} from "../timeline/morph";
 import { paletteProperties } from "../timeline/palette";
 import { startVisiblePolling } from "../visiblePolling";
 import { TimelineDayPanel } from "./TimelineDayPanel";
 import { TimelineHero } from "./TimelineHero";
 import { usePaintedTheme } from "./TimelineLanes";
 import { TimelineLedger } from "./TimelineLedger";
+import { prepareMorph, TimelineMorph } from "./TimelineMorph";
+import { REPLAY_REVEAL_MS, TimelineReplay, type ReplayReveal } from "./TimelineReplay";
+import {
+  clearMorphFlags,
+  measureMorph,
+  startDissolve,
+  startPageFades,
+  startThud,
+  writeMorphFlags,
+  type MorphGeometry,
+} from "./replayShell";
 import "./TimelinePanels.css";
 
 export interface TimelinePageProps {
@@ -50,6 +69,32 @@ interface Shown {
   day: TimelineDay;
 }
 
+/**
+ * Which view the page shows: the main view (`track`: hero, 全天轨迹, 视窗台账), the replay page, or on the way from
+ * one to the other, when both are mounted, stacked in `.tl-stack`, each laid out as it is alone.
+ */
+type Stage = "track" | "opening" | "replay" | "closing";
+
+/** How many frames the page waits for both views to be laid out before it takes the plain dissolve instead. */
+const MEASURE_TRIES = 40;
+const directionOf = (stage: Stage): MorphDirection => (stage === "closing" ? "close" : "open");
+/** The beats from which an opening's 回放 page is in charge of itself. */
+const isRevealed = (phase: MorphPhase) => phase === "reveal" || phase === "done";
+
+/** On the way nothing in a view takes input (one place for how React spells `inert`). */
+const inertProps = (on: boolean): { inert?: "" } => (on ? { inert: "" } : {});
+
+/**
+ * Where the main view was when 回放 opened: how far the page was scrolled and how wide its scrollbar was. On the
+ * way the main view is held exactly there (it lies over 回放, which never scrolls), and the page scrolls back there
+ * when it returns. `noBand`: there was no 专注 band to draw the train from, so the way is a plain dissolve.
+ */
+interface Held {
+  scrolled: number;
+  gutter: number;
+  noBand: boolean;
+}
+
 const readKey = (date: string, includeHidden: boolean) => `${date}|${includeHidden}`;
 const sameView = (left: Viewport, right: Viewport) => left.start === right.start && left.end === right.end;
 
@@ -63,6 +108,12 @@ const isInvalidDate = (reason: unknown) =>
  * its default, without the 聚光. While 自动 is on, a refresh or 包含隐藏软件 fits the 视窗 again to what the day now
  * holds; any 视窗 the user picks (a preset, the wheel, a drag) leaves 自动 and stays through a refresh. The playhead
  * and the 聚光 stay through a refresh and the switch.
+ *
+ * The hero's 回放 key swaps the main view for the replay page (TimelineReplay) and its 返回时间轴 swaps it back,
+ * through the train (TimelineMorph; under 减少动画 a plain dissolve); the replay starts at the page's playhead and
+ * leaves it where the hand stopped. On the way both views are mounted, laid out as they are alone, and inert; the
+ * page fades them on the train's clock and hands the keyboard over at the end. Esc, or the window changing size,
+ * jumps to the end.
  *
  * The page owns the day palette: the `--tl-sw-<index>` custom properties for the painted theme, on its root, so the
  * hero, the band, the lanes and the ledger all read the same colours. It also owns the software hovered anywhere on
@@ -100,6 +151,26 @@ export function TimelinePage({
   const invalidDateRef = useRef(onInvalidDate);
   invalidDateRef.current = onInvalidDate;
   const isPast = date !== null;
+  const [stage, setStage] = useState<Stage>("track");
+  const stageRef = useRef(stage);
+  stageRef.current = stage;
+  /** On the way: what the train is drawn from, once both views are measured. */
+  const [geometry, setGeometry] = useState<MorphGeometry | null>(null);
+  /** On the way under 减少动画: the views just dissolve. */
+  const [plain, setPlain] = useState(false);
+  /** Opening: the train has reached `reveal`, the 回放 page comes in. */
+  const [arrived, setArrived] = useState(false);
+  /** The preview's held frame (morphHold): this way never starts, ends or reacts. */
+  const [frozen, setFrozen] = useState<number | null>(null);
+  const frozenRef = useRef(frozen);
+  frozenRef.current = frozen;
+  const rootRef = useRef<HTMLElement>(null);
+  const keysRef = useRef<HTMLDivElement>(null);
+  const heldRef = useRef<Held>({ scrolled: 0, gutter: 0, noBand: false });
+  /** The beat the running transition has reported; null before the first one. */
+  const phaseRef = useRef<MorphPhase | null>(null);
+  /** The pages' fades and the dial's thud of the running transition. */
+  const fadesRef = useRef<Animation[]>([]);
 
   const refresh = useCallback(async () => {
     const request = ++latestRequestRef.current;
@@ -169,6 +240,194 @@ export function TimelinePage({
     setView(next);
   }, []);
 
+  // ---- The way between the two views -------------------------------------------------------------------------
+
+  // The train's wave textures are made while the browser is idle, one per idle period, not on the first press of
+  // 回放.
+  const hasDay = shown !== null;
+  useEffect(() => {
+    if (!hasDay || motionReduced() || typeof window.requestIdleCallback !== "function") return undefined;
+    let idle = 0;
+    const next = () => {
+      idle = window.requestIdleCallback(() => {
+        if (!prepareMorph()) next();
+      });
+    };
+    next();
+    return () => window.cancelIdleCallback(idle);
+  }, [hasDay]);
+
+  const transitStage = stage === "opening" || stage === "closing";
+
+  /** The way is over: the destination view stays alone. */
+  const finish = useCallback(() => {
+    if (frozenRef.current !== null) return;
+    setStage((now) => (now === "opening" ? "replay" : now === "closing" ? "track" : now));
+    setGeometry(null);
+  }, []);
+
+  /** Sets off for the other view. */
+  const begin = useCallback((next: "opening" | "closing") => {
+    const direction = directionOf(next);
+    const hold = morphHold.current;
+    const root = rootRef.current;
+    phaseRef.current = null;
+    if (next === "opening") {
+      heldRef.current = {
+        scrolled: root?.scrollTop ?? 0,
+        gutter: root ? Math.max(0, root.offsetWidth - root.clientWidth) : 0,
+        noBand: !root?.querySelector(".tl-view-track .tl-track-band"),
+      };
+    }
+    setPlain(motionReduced() || heldRef.current.noBand);
+    setArrived(false);
+    setGeometry(null);
+    setFrozen(hold && hold.direction === direction ? Math.min(1, Math.max(0, hold.p)) : null);
+    setStage(next);
+  }, []);
+
+  const openReplay = useCallback(() => {
+    if (stageRef.current !== "track") return;
+    begin("opening");
+  }, [begin]);
+
+  const closeReplay = useCallback(
+    (t: number) => {
+      if (stageRef.current !== "replay") return;
+      cachedPlayheadRef.current = false;
+      setPlayhead(t);
+      begin("closing");
+    },
+    [begin],
+  );
+
+  const stopFades = useCallback(() => {
+    for (const animation of fadesRef.current) animation.cancel();
+    fadesRef.current = [];
+  }, []);
+
+  /** The pages' fades, on the train's clock; started with the first beat. */
+  const startFades = useCallback(() => {
+    const root = rootRef.current;
+    if (!root || fadesRef.current.length > 0) return;
+    fadesRef.current = startPageFades(root, keysRef.current, directionOf(stageRef.current), frozenRef.current);
+  }, []);
+
+  // On the way: the state attributes are there before the first beat, and gone (with the fades) in the very commit
+  // that leaves the destination view alone.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!transitStage || !root) return undefined;
+    if (root.scrollTop !== 0) root.scrollTop = 0;
+    if (plain) return undefined;
+    writeMorphFlags(root, directionOf(stageRef.current), null);
+    return () => {
+      stopFades();
+      phaseRef.current = null;
+      clearMorphFlags(root);
+    };
+  }, [transitStage, plain, stopFades]);
+
+  // 减少动画: the two views dissolve into each other and that is all.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!transitStage || !plain || !root || !hasDay) return undefined;
+    const made = startDissolve(root, keysRef.current, directionOf(stageRef.current));
+    // Over when the dissolve has really played; a window that draws no frames ends it by the clock.
+    made[0]?.finished.then(finish, () => undefined);
+    const timer = window.setTimeout(finish, MORPH_DISSOLVE_MS + (made.length > 0 ? 600 : 0));
+    return () => {
+      window.clearTimeout(timer);
+      for (const animation of made) animation.cancel();
+    };
+  }, [transitStage, plain, hasDay, finish]);
+
+  // On the way: measure the band and the dial's ring as soon as both views are laid out.
+  const measured = geometry !== null;
+  useLayoutEffect(() => {
+    if (!transitStage || plain || measured || !hasDay) return undefined;
+    let alive = true;
+    let frame = 0;
+    let tries = 0;
+    const attempt = () => {
+      if (!alive) return;
+      const found = rootRef.current ? measureMorph(rootRef.current) : null;
+      if (found) setGeometry(found);
+      else if ((tries += 1) < MEASURE_TRIES) frame = requestAnimationFrame(attempt);
+      else setPlain(true);
+    };
+    queueMicrotask(attempt);
+    return () => {
+      alive = false;
+      cancelAnimationFrame(frame);
+    };
+  }, [transitStage, plain, measured, hasDay]);
+
+  // A held frame: its beat, its fades and its thud, set once it is measured.
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (frozen === null || !measured || !root) return undefined;
+    const direction = directionOf(stageRef.current);
+    phaseRef.current = phaseAt(frozen, direction);
+    writeMorphFlags(root, direction, phaseRef.current);
+    startFades();
+    const thud = direction === "open" ? startThud(root, frozen) : null;
+    return () => thud?.cancel();
+  }, [frozen, measured, startFades]);
+
+  // Esc, or the window changing size, jumps to the end.
+  useEffect(() => {
+    if (!transitStage || frozen !== null) return undefined;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      finish();
+    };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("resize", finish);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("resize", finish);
+    };
+  }, [transitStage, frozen, finish]);
+
+  const onPhase = useCallback(
+    (phase: MorphPhase) => {
+      const root = rootRef.current;
+      const now = stageRef.current;
+      if (!root || frozenRef.current !== null || phase === "done" || (now !== "opening" && now !== "closing")) return;
+      phaseRef.current = phase;
+      writeMorphFlags(root, directionOf(now), phase);
+      startFades();
+      if (now === "opening" && phase === "reveal") {
+        setArrived(true);
+        const thud = startThud(root, null);
+        if (thud) fadesRef.current.push(thud);
+      }
+    },
+    [startFades],
+  );
+
+  // Back on the main view: the page scrolls to where it was when 回放 opened, before it is painted.
+  const settledRef = useRef<Stage>(stage);
+  useLayoutEffect(() => {
+    const from = settledRef.current;
+    settledRef.current = stage;
+    const root = rootRef.current;
+    if (root && stage === "track" && from === "closing" && heldRef.current.scrolled > 0) root.scrollTop = heldRef.current.scrolled;
+  }, [stage]);
+
+  // Arrived: the keyboard goes to the view now shown (the replay's root, or back to the 回放 key).
+  const arrivedRef = useRef<Stage>(stage);
+  useEffect(() => {
+    const root = rootRef.current;
+    const from = arrivedRef.current;
+    arrivedRef.current = stage;
+    if (stage === "replay") root?.querySelector<HTMLElement>(".tl-replay")?.focus({ preventScroll: true });
+    else if (stage === "track" && from === "closing") root?.querySelector<HTMLElement>(".tl-key")?.focus({ preventScroll: true });
+  }, [stage]);
+
   const toggleSpotlight = useCallback((key: string) => setSpotlightKey((current) => (current === key ? null : key)), []);
 
   // Until the new read lands, the figures on screen answer another date or switch: they dim (after 300 ms) and
@@ -194,11 +453,32 @@ export function TimelinePage({
   const palette = useMemo(() => (day ? (paletteProperties(day)[theme] as CSSProperties) : undefined), [day, theme]);
   const selected: ZoomId | null = day ? (auto ? "auto" : activePreset(view, day)) : null;
 
+  // Without a day there is nothing to replay.
+  const shownStage: Stage = day ? stage : "track";
+  const showTrack = shownStage !== "replay";
+  const showReplay = shownStage !== "track";
+  const transit = shownStage === "opening" || shownStage === "closing";
+  /** On the way nothing on the page takes input. */
+  const still = inertProps(transit);
+  // The 回放 page's entrance: held back while the train travels, let go at `reveal`. A plain dissolve brings the
+  // page in as a whole, with no entrance of its own.
+  const replayIn =
+    shownStage !== "opening" || plain || (frozen !== null ? isRevealed(phaseAt(frozen, "open")) : arrived);
+  const replayReveal: ReplayReveal = plain ? "shown" : replayIn ? "in" : "hidden";
+  const replayAt =
+    frozen === null || !replayIn ? null : shownStage === "closing" ? 1 : revealProgress(frozen, REPLAY_REVEAL_MS);
+  // On the way the main view keeps its place and its width: scrolled as it was, its scrollbar's room kept.
+  const held = heldRef.current;
+  const trackHold: CSSProperties | undefined =
+    transit && (held.scrolled > 0 || held.gutter > 0) ? { top: -held.scrolled, right: held.gutter } : undefined;
+
   return (
     <main
-      className={`timeline-page${stale ? " is-stale" : ""}`}
+      ref={rootRef}
+      className={`timeline-page${stale ? " is-stale" : ""}${showReplay ? " is-replay" : ""}`}
       id="timeline-content"
       aria-busy={stale || undefined}
+      data-stage={shownStage}
       style={palette}
     >
       {failed ? (
@@ -207,41 +487,86 @@ export function TimelinePage({
         </div>
       ) : null}
       {day ? (
-        <>
-          <TimelineHero day={day} durationFormat={durationFormat} />
-          <TimelineDayPanel
-            day={day}
-            view={view}
-            onViewChange={moveView}
-            playhead={playhead}
-            onPlayheadChange={movePlayhead}
-            spotlightKey={spotlightKey}
-            onSpotlight={toggleSpotlight}
-            hoverKey={hoverKey}
-            onHoverKey={setHoverKey}
-            auto={auto}
-            onWholeDay={showWholeDay}
-            includeHidden={includeHidden}
-            onIncludeHiddenChange={setIncludeHidden}
-            durationFormat={durationFormat}
-          />
-          <TimelineLedger
-            day={day}
-            view={view}
-            durationFormat={durationFormat}
-            spotlightKey={spotlightKey}
-            onSpotlightChange={setSpotlightKey}
-            hoverKey={hoverKey}
-            onHoverKey={setHoverKey}
-          />
-        </>
+        <div className="tl-stack">
+          {showTrack ? (
+            <div
+              key="track"
+              className="tl-view tl-view-track"
+              style={trackHold}
+              {...still}
+            >
+              <TimelineHero day={day} durationFormat={durationFormat} onOpenReplay={openReplay} />
+              <TimelineDayPanel
+                day={day}
+                view={view}
+                onViewChange={moveView}
+                playhead={playhead}
+                onPlayheadChange={movePlayhead}
+                spotlightKey={spotlightKey}
+                onSpotlight={toggleSpotlight}
+                hoverKey={hoverKey}
+                onHoverKey={setHoverKey}
+                auto={auto}
+                onWholeDay={showWholeDay}
+                includeHidden={includeHidden}
+                onIncludeHiddenChange={setIncludeHidden}
+                durationFormat={durationFormat}
+              />
+              <TimelineLedger
+                day={day}
+                view={view}
+                durationFormat={durationFormat}
+                spotlightKey={spotlightKey}
+                onSpotlightChange={setSpotlightKey}
+                hoverKey={hoverKey}
+                onHoverKey={setHoverKey}
+              />
+            </div>
+          ) : null}
+          {showReplay ? (
+            <div key="replay" className="tl-view tl-view-replay" {...still}>
+              <TimelineReplay
+                day={day}
+                durationFormat={durationFormat}
+                initialT={playhead}
+                onClose={closeReplay}
+                reveal={replayReveal}
+                revealAt={replayAt}
+              />
+            </div>
+          ) : null}
+        </div>
       ) : failed ? null : (
         <p role="status" className="empty-state">
           正在读取时间轴…
         </p>
       )}
+      {day && transit && !plain && geometry ? (
+        <TimelineMorph
+          day={day}
+          direction={directionOf(shownStage)}
+          t={playhead}
+          band={geometry.band}
+          view={view}
+          ring={geometry.ring}
+          frozen={frozen ?? undefined}
+          onPhase={onPhase}
+          onDone={finish}
+        />
+      ) : null}
+      {/* On the replay page the zoom keys keep their place, unseen, so the header keeps its height. */}
       {headerSlot
-        ? createPortal(<ZoomSelector selected={selected} disabled={day === null || isEmptyDay(day)} onSelect={pickZoom} />, headerSlot)
+        ? createPortal(
+            <div
+              ref={keysRef}
+              className="tl-zoom-keys"
+              data-off={shownStage === "replay" || shownStage === "closing" ? "" : undefined}
+              {...inertProps(shownStage !== "track")}
+            >
+              <ZoomSelector selected={selected} disabled={day === null || isEmptyDay(day)} onSelect={pickZoom} />
+            </div>,
+            headerSlot,
+          )
         : null}
     </main>
   );

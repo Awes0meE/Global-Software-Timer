@@ -7,7 +7,6 @@ import {
   fullDayView,
   MIN_SPAN_MS,
   panBy,
-  physicalPixels,
   presetView,
   timeToX,
   wheelZoom,
@@ -30,12 +29,6 @@ describe("time and x", () => {
     expect(xToTime(0, view, 600)).toBe(at(9));
     expect(xToTime(150, view, 600)).toBe(at(10.5));
     expect(xToTime(timeToX(at(13.25), view, 600), view, 600)).toBe(at(13.25));
-  });
-
-  it("measures a duration in physical pixels", () => {
-    const view = fullDayView(day);
-    expect(physicalPixels(HOUR, view, 960, 1)).toBe(40);
-    expect(physicalPixels(HOUR, view, 960, 1.5)).toBe(60);
   });
 });
 

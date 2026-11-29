@@ -1,0 +1,67 @@
+/* The train between the timeline's main view and 回放 (TimelineMorph.tsx) and what the page does round it
+   (TimelinePage.tsx writes data-morph-dir, data-morph and data-morph-ring on its root while a transition runs). */
+
+/* Over the page, under dialogs and popovers. It starts where the sidebar ends: a layer redrawn every frame over the
+   sidebar made its selected key flicker. */
+.tl-morph {
+  position: fixed;
+  inset: 0;
+  left: var(--tl-morph-left, 0px);
+  z-index: 8;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+/* What is in it still draws in viewport px: as wide as the viewport, from the viewport's left-hand edge. */
+.tl-morph-stage {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: calc(-1 * var(--tl-morph-left, 0px));
+}
+
+/* Its backing store is sized in device pixels, so its drawing coordinates are viewport px. */
+.tl-morph-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Colours are asked through this element (it sits in the page, so every token and day colour resolves). */
+.tl-morph-probe {
+  position: absolute;
+  width: 0;
+  height: 0;
+  visibility: hidden;
+}
+
+/* The wave's filter definitions: in the document, never seen. */
+.tl-morph-wave {
+  position: fixed;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+/* The band's pills hand over to the cars: TimelineMorph sets their opacity on the band, so their own transition
+   must not chase it. */
+.timeline-page[data-morph-dir] .tl-track-band :is(.tl-pill, .tl-tile) {
+  transition: none;
+}
+
+.timeline-page[data-morph-dir] .tl-track-band[data-morph-pills] :is(.tl-pill, .tl-tile) {
+  opacity: var(--tl-morph-pills);
+}
+
+/* The dial's own ring steps aside while the train draws it. */
+.timeline-page[data-morph-ring="taken"] [data-replay-ring] {
+  visibility: hidden;
+}
+
+/* A closing brings the main view back by its fade; until that begins it is not seen. */
+.timeline-page[data-stage="closing"] .tl-view-track > * {
+  opacity: 0;
+}

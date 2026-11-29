@@ -1,0 +1,447 @@
+/* The replay dial (ReplayDial.tsx). Layers, bottom to top: the face (.tl-rp-face: the disc, the scale, the rail and
+   its bars, 此刻, the hub disc), the hour numerals, the orbit and its mark, the hand, the hub's content, the card of
+   the bar under the pointer. The dial is the largest square its box (.tl-rp-dial-box, a size container) holds.
+   Theme differences ride on the page's color-scheme through light-dark() and the --tl-rp-* tokens. */
+
+.tl-rp-dial {
+  /* The dial's side, and from it the orbit's and the hub's radius (176 and 104 of the 720 units). */
+  --tl-rp-size: min(100cqw, 100cqh);
+  --tl-rp-orbit-r: calc(var(--tl-rp-size) * 176 / 720);
+  --tl-rp-hub-r: calc(var(--tl-rp-size) * 104 / 720);
+  --tl-rp-hub-icon: 92px;
+  --tl-rp-orbit-k: 1;
+  --tl-rp-orbit-bg-k: 0.76;
+  --tl-rp-mark-k: 1.14;
+  position: relative;
+  width: var(--tl-rp-size);
+  height: var(--tl-rp-size);
+  user-select: none;
+  touch-action: none;
+}
+
+/* A smaller dial (a short or narrow window): a smaller hub icon and orbit. */
+@container tl-rp-box (max-width: 599px) or (max-height: 599px) {
+  .tl-rp-dial {
+    --tl-rp-hub-icon: 72px;
+    --tl-rp-orbit-k: 0.86;
+    --tl-rp-orbit-bg-k: 0.66;
+    --tl-rp-mark-k: 0.99;
+  }
+}
+
+.tl-rp-dial[data-zone="ring"] {
+  cursor: pointer;
+}
+
+.tl-rp-dial[data-drag] {
+  cursor: grabbing;
+}
+
+.tl-rp-face {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+/* ---------- Face and scale ---------- */
+
+.tl-rp-face-disc {
+  stroke: var(--edge);
+  stroke-width: 1;
+}
+
+.tl-rp-face-hi {
+  stop-color: light-dark(rgba(255, 255, 255, 0.92), rgba(255, 255, 255, 0.055));
+}
+
+.tl-rp-face-lo {
+  stop-color: light-dark(rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.012));
+}
+
+.tl-rp-orbit-path {
+  fill: none;
+  stroke: var(--edge-strong);
+  stroke-width: 1.5;
+  stroke-dasharray: 0.1 8;
+  stroke-linecap: round;
+}
+
+.tl-rp-tick {
+  stroke: color-mix(in srgb, var(--faint) 46%, transparent);
+  stroke-width: 1.25;
+  stroke-linecap: round;
+}
+
+.tl-rp-tick.is-hour {
+  stroke: color-mix(in srgb, var(--faint) 80%, transparent);
+  stroke-width: 1.5;
+}
+
+.tl-rp-tick.is-major {
+  stroke: var(--muted);
+  stroke-width: 2;
+}
+
+/* Where the hand has been, the scale is inked. */
+.tl-rp-tick.is-past {
+  stroke: var(--muted);
+}
+
+.tl-rp-tick.is-past.is-hour,
+.tl-rp-tick.is-past.is-major {
+  stroke: var(--ink);
+}
+
+.tl-rp-hour,
+.tl-rp-now-label {
+  position: absolute;
+  font-size: 12px;
+  line-height: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}
+
+.tl-rp-hour {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* 此刻: today's live edge, in signal orange. */
+.tl-rp-now-label {
+  color: var(--signal-ink);
+  font-size: 11px;
+}
+
+.tl-rp-now-halo {
+  fill: color-mix(in srgb, var(--signal) 22%, transparent);
+}
+
+.tl-rp-now-dot {
+  fill: var(--signal);
+}
+
+/* ---------- The 专注 ring ----------
+   A fine rail, and on it a bar per quarter hour something had the 专注. A bar keeps the calm tone of its software's
+   colour until the hand has passed it (the engine sets is-lit), then takes the colour; a 挂机 quarter hour is the
+   same bar hollow. The engine also writes the bars' x / y / width / height where they swell. */
+
+.tl-rp-rail {
+  fill: none;
+  stroke: color-mix(in srgb, var(--ink) 16%, transparent);
+  stroke-width: 1;
+}
+
+.tl-rp-bar {
+  --tl-rp-on: color-mix(in srgb, var(--tl-c) var(--tl-pill-mix), var(--glass-solid));
+  --tl-rp-off: color-mix(in srgb, var(--tl-c) var(--tl-rp-later), var(--glass-solid));
+  fill: var(--tl-rp-off);
+  stroke: transparent;
+  stroke-width: 1.5;
+  transition:
+    fill calc(280ms * var(--motion-scale)) cubic-bezier(0.3, 0, 0.3, 1),
+    stroke calc(280ms * var(--motion-scale)) cubic-bezier(0.3, 0, 0.3, 1);
+}
+
+/* Hidden software: a clear glass bar with a fine rim, never a grey slab. */
+.tl-rp-bar.is-plain {
+  --tl-rp-on: color-mix(in srgb, var(--ink) var(--tl-rp-glass-on), transparent);
+  --tl-rp-off: color-mix(in srgb, var(--ink) var(--tl-rp-glass-later), transparent);
+  stroke: color-mix(in srgb, var(--ink) var(--tl-rp-glass-rim-later), transparent);
+  stroke-width: 1.2;
+}
+
+.tl-rp-bar.is-lit {
+  fill: var(--tl-rp-on);
+}
+
+.tl-rp-bar.is-plain.is-lit {
+  stroke: color-mix(in srgb, var(--ink) var(--tl-rp-glass-rim), transparent);
+}
+
+.tl-rp-bar.is-idle {
+  fill: color-mix(in srgb, var(--tl-rp-off) 30%, transparent);
+  stroke: var(--tl-rp-off);
+}
+
+.tl-rp-bar.is-idle.is-lit {
+  fill: color-mix(in srgb, var(--tl-rp-on) 22%, transparent);
+  stroke: var(--tl-rp-on);
+}
+
+/* ---------- Hub ---------- */
+
+.tl-rp-hub-disc {
+  fill: light-dark(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.04));
+}
+
+/* It grows out of the centre in the entrance. */
+.tl-rp-hub-disc-group {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.tl-rp-hub-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+}
+
+.tl-rp-hub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: calc(var(--tl-rp-hub-r) * 2 - 20px);
+  text-align: center;
+}
+
+.tl-rp-hub-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+}
+
+.tl-rp-hub-face {
+  grid-area: 1 / 1;
+  display: grid;
+}
+
+.tl-rp-hub-ico {
+  --tl-ico: var(--tl-rp-hub-icon);
+  transition: opacity calc(260ms * var(--motion-scale)) linear;
+}
+
+/* 挂机: the icon steps back and wears a tag. */
+.tl-rp-hub.is-idle .tl-rp-hub-face:not(.is-out) .tl-rp-hub-ico {
+  opacity: 0.42;
+}
+
+.tl-rp-hub-glyph {
+  display: grid;
+  place-items: center;
+  width: var(--tl-rp-hub-icon);
+  height: var(--tl-rp-hub-icon);
+  border-radius: 28%;
+  background: color-mix(in srgb, var(--ink-2) 7%, transparent);
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+  color: var(--ink-2);
+}
+
+.tl-rp-hub-glyph svg {
+  width: 54%;
+  height: 54%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tl-rp-hub-tag {
+  position: absolute;
+  bottom: -9px;
+  left: 50%;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  background: var(--head-fill);
+  box-shadow: inset 0 1px 0 var(--head-hi), 0 0 0 1px var(--edge-strong), 0 4px 8px -4px var(--tl-rp-drop);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
+  transform: translateX(-50%);
+}
+
+.tl-rp-hub-name {
+  display: -webkit-box;
+  max-width: 100%;
+  margin-top: 12px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 22px;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.tl-rp-hub-icon:has(.tl-rp-hub-tag) + .tl-rp-hub-name {
+  margin-top: 16px;
+}
+
+/* ---------- Orbit ---------- */
+
+.tl-rp-orbit-item,
+.tl-rp-mark {
+  --k: var(--tl-rp-orbit-k);
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) rotate(var(--a)) translateY(calc(var(--tl-rp-orbit-r) * -1)) rotate(calc(var(--a) * -1)) scale(var(--k));
+}
+
+.tl-rp-orbit-item {
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  background: var(--head-fill);
+  box-shadow: inset 0 1px 0 var(--head-hi), 0 0 0 1px var(--edge-strong), 0 8px 16px -8px var(--tl-rp-drop);
+  /* Re-spacing and a change between window and background glide. */
+  transition: transform calc(560ms * var(--motion-scale)) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tl-rp-orbit-item .tl-ico {
+  transition: opacity calc(300ms * var(--motion-scale)) linear;
+}
+
+/* One icon size: an icon in the background is the same disc, scaled down, so a change of tier glides. */
+.tl-rp-orbit-item.is-background {
+  --k: var(--tl-rp-orbit-bg-k);
+}
+
+.tl-rp-orbit-item.is-background .tl-ico {
+  opacity: 0.55;
+}
+
+.tl-rp-orbit-item.is-more {
+  --k: 1;
+  width: 36px;
+  height: 36px;
+  color: var(--muted);
+  font-size: 12px;
+  box-shadow: inset 0 1px 0 var(--head-hi), 0 0 0 1px var(--edge-strong);
+}
+
+.tl-rp-orbit-item.is-out {
+  pointer-events: none;
+}
+
+/* The one in 专注 wears a ring in its colour; the ring travels along the orbit when the 专注 changes hands. */
+.tl-rp-mark-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.tl-rp-mark {
+  --k: var(--tl-rp-mark-k);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--tl-c) 92%, var(--glass-solid)),
+    0 0 14px 0 color-mix(in srgb, var(--tl-c) var(--mix-glow), transparent);
+  opacity: 0;
+  transition:
+    transform calc(460ms * var(--motion-scale)) cubic-bezier(0.3, 0, 0.2, 1),
+    opacity calc(220ms * var(--motion-scale)) linear;
+}
+
+.tl-rp-mark.is-on {
+  opacity: 1;
+}
+
+/* ---------- Hand ---------- */
+
+/* The shadow stays put while the hand turns inside it (the engine turns .tl-rp-hand). */
+.tl-rp-hand-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  /* The turned square's corners would reach outside the dial and scroll the page; the hand itself stays inside. */
+  overflow: hidden;
+  pointer-events: none;
+  filter: drop-shadow(0 calc(var(--tl-rp-size) * 3 / 720) 0 light-dark(rgba(28, 34, 60, 0.16), rgba(0, 0, 0, 0.4)));
+}
+
+.tl-rp-hand {
+  position: absolute;
+  inset: 0;
+  transform-origin: 50% 50%;
+  will-change: transform;
+}
+
+.tl-rp-hand > .tl-hand {
+  width: 100%;
+  height: 100%;
+}
+
+/* ---------- The card of the bar under the pointer ---------- */
+
+.tl-rp-card {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  pointer-events: none;
+  transition: transform calc(220ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-rp-card-in {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 13px 7px 8px;
+  border-radius: 14px;
+  background: var(--head-fill), var(--head-solid);
+  box-shadow:
+    inset 0 1px 0 var(--head-hi),
+    0 0 0 1px color-mix(in srgb, var(--tl-c) 46%, var(--edge-strong)),
+    var(--tl-lanes-card);
+  white-space: nowrap;
+}
+
+.tl-rp-card-in > div {
+  display: grid;
+  gap: 2px;
+}
+
+.tl-rp-card b {
+  max-width: 152px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 16px;
+  text-overflow: ellipsis;
+}
+
+.tl-rp-card span {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.tl-rp-card i {
+  font-style: normal;
+}
+
+.tl-rp-card i:last-child {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.tl-rp-card em {
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--edge-strong);
+  color: var(--ink-2);
+  font-size: 11px;
+  font-style: normal;
+}
+
+/* The dial is a slider for the keyboard and assistive technology: its focus ring follows the round face. */
+.tl-rp-dial:focus-visible {
+  border-radius: 50%;
+}

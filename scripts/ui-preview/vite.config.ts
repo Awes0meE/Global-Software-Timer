@@ -4,7 +4,9 @@
 // ?restore=ok|invalid|newer|live|space|fail and ?restorestatus=restored|rolled_back (从备份恢复, mock-exports.ts),
 // ?update=found|offline (检查更新; by default the check finds nothing, mock-exports.ts),
 // ?poster=daily|achievement&theme=dark|light[&software=<key>][&date=YYYY-MM-DD] (one poster alone, poster-route.tsx),
-// ?stress (today's timeline is 5000 rows, for performance checks only; mock-timeline.ts).
+// ?stress (today's timeline is 5000 rows, for performance checks only; mock-timeline.ts),
+// ?page=timeline&view=replay[&t=HH:MM][&playing=1] (回放 opened from the hero's key, then the dial clicked at t and 播放 pressed; tauri-core.ts),
+// ?page=timeline&morphT=<0..1>[&morphDir=close] (the train between the main view and 回放 held at that progress; tauri-core.ts).
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";

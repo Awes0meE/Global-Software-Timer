@@ -12,8 +12,86 @@
 }
 
 /* The page scrolls; the panels keep their height. */
-.timeline-page > * {
+.timeline-page > *,
+.tl-view-track > * {
   flex: none;
+}
+
+/* ---- The two views: the main view and 回放 (TimelinePage.tsx) ----
+   Both are views in one cell of .tl-stack. Alone, a view lays out as it always does. On the way from one to the
+   other (data-stage opening / closing) both are there: the page takes the 回放 layout (.is-replay) and the main
+   view lies over it from the top, so each sits exactly where it sits alone. */
+.tl-stack {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
+
+/* The page and the stack change their layout when 回放 opens or closes, in the same frame both views are there:
+   no transition of theirs may hold the old layout for a frame (under 减少动画 every property would get one). */
+.timeline-page,
+.tl-stack {
+  transition: none;
+}
+
+.tl-view {
+  grid-area: 1 / 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.tl-view-track {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.timeline-page.is-replay {
+  padding-bottom: 24px;
+}
+
+.timeline-page.is-replay > .tl-stack {
+  flex: 1 1 0;
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 560px;
+}
+
+.tl-view-replay {
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+}
+
+.timeline-page:is([data-stage="opening"], [data-stage="closing"]) {
+  overflow: hidden;
+}
+
+.timeline-page:is([data-stage="opening"], [data-stage="closing"]) .tl-view-track {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+}
+
+/* On the 回放 page the zoom keys keep their place in the header, unseen, so the header keeps its height. The way
+   there and back fades them (TimelinePage.tsx). */
+.tl-zoom-keys {
+  display: flex;
+}
+
+.tl-zoom-keys[data-off] {
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (max-height: 820px) {
+  .timeline-page.is-replay {
+    padding-bottom: 16px;
+  }
+
+  .timeline-page.is-replay > .tl-stack {
+    min-height: 0;
+  }
 }
 
 /* ---- 全天轨迹: the head; the track carries its own padding and sits right under it ---- */

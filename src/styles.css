@@ -178,6 +178,17 @@
   --tl-strip-frame-hot: 0.84;
   --tl-strip-lift: 0;
   --tl-lanes-card: 0 10px 20px -12px rgba(40, 50, 90, 0.4), 0 1px 3px -1px rgba(40, 50, 90, 0.14);
+  /* 回放 (v0.5.0): how much of a software's colour a bar the hand has not reached takes; the clear glass bars of
+     hidden software (fill and rim, reached and not); the drop under the orbit's icons and the transport keys
+     (ReplayDial.css, TimelineReplay.css). */
+  --tl-rp-later: 24%;
+  --tl-rp-glass-on: 8%;
+  --tl-rp-glass-later: 2%;
+  --tl-rp-glass-rim: 24%;
+  --tl-rp-glass-rim-later: 11%;
+  --tl-rp-drop: rgba(28, 34, 42, 0.22);
+  /* The shadow under a car of the train into 回放 while it flies (TimelineMorph.tsx draws it on a canvas). */
+  --tl-morph-shade: rgba(40, 50, 90, 0.26);
 }
 
 :root[data-theme="dark"] {
@@ -279,6 +290,13 @@
   --tl-strip-frame-hot: 0.8;
   --tl-strip-lift: 0.14;
   --tl-lanes-card: 0 12px 22px -12px rgba(0, 0, 0, 0.75), 0 1px 3px -1px rgba(0, 0, 0, 0.5);
+  --tl-rp-later: 27%;
+  --tl-rp-glass-on: 15%;
+  --tl-rp-glass-later: 4%;
+  --tl-rp-glass-rim: 40%;
+  --tl-rp-glass-rim-later: 16%;
+  --tl-rp-drop: rgba(0, 0, 0, 0.6);
+  --tl-morph-shade: rgba(0, 0, 0, 0.5);
 }
 
 /* 主题色 variant B (v0.4.4): every choice but 蓝 builds the glow from the accent. The blobs keep today's

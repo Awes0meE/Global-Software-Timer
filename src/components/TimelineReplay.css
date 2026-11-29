@@ -1,0 +1,429 @@
+/* The replay page (TimelineReplay.tsx) around the dial (ReplayDial.css): the dial panel, the e-ink readout and the
+   transport. The entrance itself is Web Animations (replayEntrance.ts); the stylesheet only keeps the parts unseen
+   before it. Theme differences ride on the page's color-scheme and the --tl-rp-* tokens, never a theme selector. */
+
+.tl-replay {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 352px;
+  gap: 16px;
+  min-width: 0;
+  min-height: 560px;
+  outline: none;
+}
+
+/* The page's root takes the keyboard when 回放 opens; it is no key, so it draws no ring (its keys and dial do). */
+.tl-replay:focus-visible {
+  box-shadow: none;
+}
+
+/* The glass of the dial panel is a layer of its own, so an entrance can bring it in around a ring already there. */
+.tl-rp-panel {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  padding: 22px;
+}
+
+.tl-rp-glass {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.tl-rp-back {
+  position: absolute;
+  top: 16px;
+  left: 16px;
+  z-index: 6;
+}
+
+.tl-rp-help {
+  position: absolute;
+  top: 22px;
+  right: 22px;
+  z-index: 6;
+}
+
+.tl-rp-dial-box {
+  position: relative;
+  flex: 1;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  container: tl-rp-box / size;
+}
+
+.tl-rp-side {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+}
+
+/* ---------- The e-ink readout ---------- */
+
+.tl-rp-readout {
+  flex: 1;
+  padding: var(--screen-inset);
+}
+
+.lcd.tl-rp-screen {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  min-height: 0;
+  padding: 0 24px;
+}
+
+/* Each section takes its share of the spare height and centres its content, so the space on both sides of every
+   dotted rule is the same. */
+.tl-rp-screen > section {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 18px 0;
+}
+
+.tl-rp-screen > section + section {
+  border-top: 2px dotted color-mix(in srgb, var(--eink-ink) 22%, transparent);
+}
+
+.tl-rp-screen :is(span, small, em, p) {
+  color: var(--eink-dim);
+  font-size: 12px;
+  font-style: normal;
+  line-height: 12px;
+}
+
+.tl-rp-screen b {
+  color: var(--eink-ink);
+  font-weight: 400;
+}
+
+.tl-rp-screen header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 16px;
+}
+
+/* A state printed in reverse: ink ground, paper letters. */
+.tl-rp-screen :is(.tl-rp-s-tag, .tl-rp-s-state.is-fast) {
+  padding: 2px 6px;
+  background: var(--eink-ink);
+  color: var(--eink-paper-solid);
+}
+
+.tl-rp-screen .tl-rp-s-tag.is-plain {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--eink-mid);
+  color: var(--eink-dim);
+}
+
+.tl-rp-s-clock {
+  gap: 14px;
+}
+
+.tl-rp-s-time {
+  font-size: 60px;
+  font-variant-numeric: tabular-nums;
+  line-height: 60px;
+  white-space: nowrap;
+}
+
+/* The UTC offset of a wall-clock time a 25-hour day repeats, after the date. */
+.tl-rp-s-zone {
+  margin-left: 8px;
+}
+
+.tl-rp-s-zone:empty {
+  display: none;
+}
+
+.tl-rp-s-focus {
+  gap: 12px;
+}
+
+.tl-rp-s-who {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 40px;
+}
+
+.tl-rp-s-ico {
+  flex: none;
+  display: grid;
+}
+
+.tl-rp-s-ico.is-idle {
+  opacity: 0.45;
+}
+
+.tl-rp-swap {
+  position: relative;
+  display: block;
+  flex: 1;
+  min-width: 0;
+}
+
+.tl-rp-screen :is(.tl-rp-swap-now, .tl-rp-ghost) {
+  display: block;
+  overflow: hidden;
+  font-size: 24px;
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The ghost of the line before, 2px off; its animation wears it away. */
+.tl-rp-screen .tl-rp-ghost {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  left: 2px;
+  color: var(--eink-ink);
+  font-style: normal;
+  opacity: 0;
+}
+
+/* 本段 keeps to one line; on the hour a 25-hour day repeats its UTC offsets make it longer, and it wraps. */
+.tl-rp-screen .tl-rp-s-seg {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 6px;
+  white-space: normal;
+}
+
+/* 本段, cell by cell, as far as the hand has got into it (the engine clips the ink). */
+.tl-rp-s-bar {
+  --tl-rp-cell: 9px;
+  position: relative;
+  width: calc(round(down, 100%, var(--tl-rp-cell)) - 3px);
+  height: 6px;
+  background: repeating-linear-gradient(to right, var(--eink-track) 0 6px, transparent 6px var(--tl-rp-cell));
+}
+
+.tl-rp-s-bar > i {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(to right, var(--eink-ink) 0 6px, transparent 6px var(--tl-rp-cell));
+  clip-path: inset(0 100% 0 0);
+}
+
+.tl-rp-s-bar.is-off > i {
+  display: none;
+}
+
+.tl-rp-screen .tl-rp-s-counts,
+.tl-rp-s-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: center;
+}
+
+.tl-rp-s-counts > div,
+.tl-rp-s-pair > div {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tl-rp-s-counts > div + div,
+.tl-rp-s-pair > div + div {
+  padding-left: 20px;
+  border-left: 2px dotted color-mix(in srgb, var(--eink-ink) 22%, transparent);
+}
+
+.tl-rp-screen p {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.tl-rp-screen p > span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.tl-rp-s-counts b,
+.tl-rp-s-main b {
+  font-size: 36px;
+  line-height: 36px;
+}
+
+.tl-rp-s-sofar {
+  gap: 18px;
+}
+
+.tl-rp-s-main {
+  display: grid;
+  gap: 12px;
+}
+
+.tl-rp-s-pair b {
+  font-size: 24px;
+  line-height: 24px;
+}
+
+/* ---------- The transport ---------- */
+
+.tl-rp-transport {
+  flex: none;
+  gap: 10px;
+  padding: 14px;
+}
+
+.tl-rp-keys {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr;
+  gap: 8px;
+}
+
+.tl-rp-keys .button {
+  height: 38px;
+}
+
+/* Keys with depth: they sit a little proud and go down under the finger. */
+.tl-replay .tl-rp-key {
+  transition:
+    transform calc(110ms * var(--motion-scale)) var(--ease),
+    background-color calc(160ms * var(--motion-scale)) var(--ease),
+    box-shadow calc(160ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-replay .button.tl-rp-key:not(.button-primary) {
+  box-shadow: inset 0 0 0 1px var(--edge-strong), inset 0 1px 0 var(--head-hi), 0 2px 4px -2px var(--tl-rp-drop);
+}
+
+.tl-replay .button.tl-rp-key:not(.button-primary):focus-visible {
+  box-shadow: inset 0 0 0 1px var(--edge-strong), var(--focus);
+}
+
+.tl-replay .button.tl-rp-key:active:not(:disabled) {
+  transform: translateY(1px) scale(0.985);
+}
+
+.tl-replay .button.tl-rp-key:not(.button-primary):active:not(:disabled) {
+  box-shadow: inset 0 0 0 1px var(--edge-strong), inset 0 2px 4px -1px var(--tl-rp-drop);
+}
+
+.tl-replay .tl-rp-play {
+  gap: 9px;
+  font-size: 14px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 12px -6px var(--tl-rp-drop), 0 1px 2px rgba(0, 0, 0, 0.22);
+}
+
+.tl-replay .tl-rp-play:active:not(:disabled) {
+  box-shadow: inset 0 2px 5px rgba(0, 0, 0, 0.32);
+}
+
+.tl-replay .tl-rp-play:focus-visible {
+  box-shadow: var(--focus);
+}
+
+.tl-rp-pp path {
+  fill: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+  transition: d calc(260ms * var(--motion-scale)) cubic-bezier(0.3, 0, 0.2, 1);
+}
+
+.tl-rp-play-word {
+  display: grid;
+  min-width: 2em;
+}
+
+.tl-rp-turn {
+  display: grid;
+}
+
+.tl-rp-speeds {
+  display: flex;
+}
+
+.tl-rp-speeds .segmented-option {
+  flex: 1;
+  padding: 0 6px;
+}
+
+/* ---------- Before the entrance: only the dial's 专注 ring ([data-replay-ring]) is there ---------- */
+
+.tl-replay[data-reveal="hidden"] [data-rv],
+.tl-replay[data-reveal="hidden"] .tl-rp-orbit-item {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* 减少动画: nothing glides or turns; what changes, changes in place. */
+@media (prefers-reduced-motion: reduce) {
+  .tl-replay :is(.tl-rp-orbit-item, .tl-rp-mark, .tl-rp-card, .tl-rp-key, .tl-rp-bar) {
+    transition-duration: 160ms;
+  }
+
+  .tl-rp-pp path {
+    transition: none;
+  }
+}
+
+:root[data-motion="reduced"] .tl-replay :is(.tl-rp-orbit-item, .tl-rp-mark, .tl-rp-card, .tl-rp-key, .tl-rp-bar) {
+  transition-duration: 160ms;
+}
+
+:root[data-motion="reduced"] .tl-rp-pp path {
+  transition: none;
+}
+
+/* ---------- A short window (down to 1180×760) ---------- */
+
+@media (max-height: 820px) {
+  .tl-replay {
+    min-height: 0;
+  }
+
+  .tl-rp-panel {
+    padding: 14px;
+  }
+
+  .lcd.tl-rp-screen {
+    padding: 0 20px;
+  }
+
+  .tl-rp-screen > section {
+    padding: 11px 0;
+  }
+
+  .tl-rp-s-clock {
+    gap: 10px;
+  }
+
+  .tl-rp-s-focus {
+    gap: 9px;
+  }
+
+  .tl-rp-s-sofar {
+    gap: 12px;
+  }
+
+  .tl-rp-s-counts > div,
+  .tl-rp-s-pair > div,
+  .tl-rp-s-main {
+    gap: 9px;
+  }
+
+  .tl-rp-transport {
+    padding: 10px;
+  }
+}

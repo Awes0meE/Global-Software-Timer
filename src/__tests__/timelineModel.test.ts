@@ -6,16 +6,12 @@ import {
   formatReadoutClock,
   initialPlayhead,
   isEmptyDay,
-  lanesForView,
   ledgerForWindow,
   longestActiveBlocks,
   parseTimeline,
   runningSteps,
-  segmentAt,
-  segmentLabelsShown,
   softwareName,
   switchSummary,
-  visibleBlanks,
   windowRangeLabel,
   windowSummary,
   type Blank,
@@ -340,46 +336,6 @@ describe("运行, 窗口 and 后台", () => {
   });
 });
 
-describe("lanes", () => {
-  const nine = parseTimeline(
-    summary({
-      segments: Array.from({ length: 9 }, (_, index) => ({
-        start: index === 8 ? at(20) : at(index + 8),
-        end: (index === 8 ? at(20) : at(index + 8)) + (9 - index) * MINUTE,
-        key: `app:s${index + 1}`,
-      })),
-      running: [
-        ...Array.from({ length: 8 }, (_, index) => ({
-          key: `app:s${index + 1}`,
-          intervals: [[at(8), at(16)]] as Span[],
-        })),
-        { key: "app:s9", intervals: [[at(20), at(21)]] },
-      ],
-    }),
-  );
-
-  it("lists only the top 6 by focus plus +N 个 above 8 hours", () => {
-    const lanes = lanesForView(nine, { start: at(8), end: at(16) + 1000 });
-    expect(lanes.collapsed).toBe(true);
-    expect(lanes.keys).toEqual(["app:s1", "app:s2", "app:s3", "app:s4", "app:s5", "app:s6"]);
-    expect(lanes.more).toBe(2);
-    expect(lanes.moreLabel).toBe("+2 个");
-  });
-
-  it("lists every software running in view at 8 hours or less", () => {
-    const lanes = lanesForView(nine, { start: at(8), end: at(16) });
-    expect(lanes.collapsed).toBe(false);
-    expect(lanes.keys).toEqual(["app:s1", "app:s2", "app:s3", "app:s4", "app:s5", "app:s6", "app:s7", "app:s8"]);
-    expect(lanes.more).toBe(0);
-    expect(lanes.moreLabel).toBeNull();
-  });
-
-  it("marks focus segment start and end at 1.5 hours or less", () => {
-    expect(segmentLabelsShown(1.5 * HOUR)).toBe(true);
-    expect(segmentLabelsShown(1.5 * HOUR + 1000)).toBe(false);
-  });
-});
-
 describe("ledgerForWindow", () => {
   it("fills every cell over the whole day", () => {
     const day = mainDay();
@@ -654,19 +610,9 @@ describe("blanks", () => {
       ["not_recording", at(16), DAY_END, "没在记录"],
     ]);
   });
-
-  it("drops blanks under one physical pixel", () => {
-    const blank = (start: number, end: number): Blank => ({ kind: "sleep", start, end, label: "休眠或睡眠", hint: null });
-    const view = { start: at(0), end: DAY_END };
-    // 960 CSS px for 24 hours: 90 s is exactly 1 CSS px.
-    const blanks = [blank(at(1), at(1, 1, 29)), blank(at(2), at(2, 1, 30)), blank(at(3), at(3, 1))];
-    expect(visibleBlanks(blanks, view, 960, 1).map((item) => item.start)).toEqual([at(2)]);
-    expect(visibleBlanks(blanks, view, 960, 1.5).map((item) => item.start)).toEqual([at(1), at(2), at(3)]);
-    expect(visibleBlanks(blanks, { start: at(2, 1), end: at(2, 11) }, 960, 1).map((item) => item.start)).toEqual([at(2)]);
-  });
 });
 
-describe("segmentAt", () => {
+describe("the dock after a clock rollback", () => {
   const overlap = parseTimeline(
     summary({
       segments: [
@@ -678,14 +624,14 @@ describe("segmentAt", () => {
   );
 
   it("takes the last segment covering the instant, without throwing", () => {
-    expect(segmentAt(overlap, at(10, 15))?.focusKey).toBe("app:a");
-    expect(segmentAt(overlap, at(10, 35))?.focusKey).toBe("app:b");
-    expect(segmentAt(overlap, at(11))?.focusKey).toBe("app:a");
-    expect(segmentAt(overlap, at(11, 45))?.focusKey).toBe("app:c");
-    expect(segmentAt(overlap, at(12, 15))?.focusKey).toBe("app:c");
-    expect(segmentAt(overlap, at(9))).toBeNull();
-    expect(segmentAt(overlap, at(13))).toBeNull();
-    expect(() => dockAt(overlap, at(11, 45))).not.toThrow();
+    const focusAt = (t: number) => dockAt(overlap, t).items.find((item) => item.tier === "focus")?.key ?? null;
+    expect(focusAt(at(10, 15))).toBe("app:a");
+    expect(focusAt(at(10, 35))).toBe("app:b");
+    expect(focusAt(at(11))).toBe("app:a");
+    expect(focusAt(at(11, 45))).toBe("app:c");
+    expect(focusAt(at(12, 15))).toBe("app:c");
+    expect(focusAt(at(9))).toBeNull();
+    expect(() => dockAt(overlap, at(13))).not.toThrow();
   });
 });
 

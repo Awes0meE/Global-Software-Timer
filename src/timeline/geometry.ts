@@ -43,21 +43,12 @@ export function fullDayView(day: DayBounds): Viewport {
   return { start: day.dayStart, end: day.dayEnd };
 }
 
-export function clampTime(t: number, day: DayBounds): number {
-  return clamp(t, day.dayStart, day.dayEnd);
-}
-
 export function timeToX(t: number, view: Viewport, width: number): number {
   return ((t - view.start) / (view.end - view.start)) * width;
 }
 
 export function xToTime(x: number, view: Viewport, width: number): number {
   return view.start + (x / width) * (view.end - view.start);
-}
-
-/** How many physical pixels a duration covers at this zoom. */
-export function physicalPixels(durationMs: number, view: Viewport, cssWidth: number, dpr: number): number {
-  return (durationMs / (view.end - view.start)) * cssWidth * dpr;
 }
 
 function clampSpan(span: number, day: DayBounds): number {

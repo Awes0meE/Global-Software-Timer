@@ -1,6 +1,7 @@
 // Browser-only stand-in for @tauri-apps/api/core used by `npm run preview:ui`.
 import type { HeatmapDays } from "../../src/api";
 import { ACCENT_IDS, EINK_IDS, START_PAGE_IDS } from "../../src/appearancePresets";
+import { morphHold } from "../../src/timeline/morph";
 import {
   achievementsSummary,
   backgroundSummary,
@@ -236,6 +237,73 @@ const buttonByText = (text: string) => () =>
 
 if (targetPage) {
   clickWhenReady(buttonByText(targetPage));
+}
+
+// ?page=timeline&view=replay opens 回放 from the hero's key, as a click would (the app itself never reads the URL),
+// and jumps over the train with Esc; with &t=HH:MM the dial is then clicked where that time is on its ring, and
+// &playing=1 presses 播放 last.
+// ?page=timeline&morphT=<0..1>[&morphDir=close] holds the train at that progress (the mock's morphT): an opening
+// from the 回放 key, a closing from 返回时间轴 once 回放 is shown and its entrance is over.
+const replayView = params.get("view") === "replay";
+const morphT = (() => {
+  const raw = params.get("morphT");
+  const value = raw === null || raw === "" ? Number.NaN : Number(raw);
+  return Number.isFinite(value) ? Math.min(Math.max(value, 0), 1) : null;
+})();
+const morphDir = params.get("morphDir") === "close" ? "close" : "open";
+const replayAt = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(params.get("t") ?? "");
+
+function seekDialTo(hours: number, minutes: number) {
+  const dial = document.querySelector<HTMLElement>("[data-replay-dial]");
+  if (!dial) return false;
+  const box = dial.getBoundingClientRect();
+  if (box.width <= 0) return false;
+  // On the ring's centre line (276 of the dial's 720 units), clockwise from 00:00 at the top.
+  const deg = ((hours * 60 + minutes) / 1440) * 2 * Math.PI;
+  const radius = (box.width / 2) * (276 / 360);
+  const init = {
+    bubbles: true,
+    button: 0,
+    pointerId: 1,
+    clientX: box.left + box.width / 2 + radius * Math.sin(deg),
+    clientY: box.top + box.height / 2 - radius * Math.cos(deg),
+  };
+  dial.dispatchEvent(new PointerEvent("pointerdown", init));
+  dial.dispatchEvent(new PointerEvent("pointerup", init));
+  return true;
+}
+
+function whenReplayShown(then: () => void, attempts = 60) {
+  if (document.querySelector("[data-replay-dial]") && document.querySelector('.timeline-page[data-stage="replay"]')) then();
+  else if (attempts > 0) window.setTimeout(() => whenReplayShown(then, attempts - 1), 100);
+}
+
+function whenOpening(then: () => void, attempts = 60) {
+  if (document.querySelector('.timeline-page[data-stage="opening"]')) window.requestAnimationFrame(() => then());
+  else if (attempts > 0) window.setTimeout(() => whenOpening(then, attempts - 1), 50);
+}
+
+const pressEscape = () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+/** 回放's entrance (REPLAY_REVEAL_MS) and a little more: a held closing starts from the page as it stays. */
+const ENTRANCE_OVER_MS = 1700;
+
+if (targetPage === "时间轴" && morphT !== null && morphDir === "open") {
+  morphHold.current = { direction: "open", p: morphT };
+  clickWhenReady(() => document.querySelector<HTMLElement>(".tl-key:not([aria-disabled])") ?? undefined);
+} else if (targetPage === "时间轴" && (replayView || morphT !== null)) {
+  clickWhenReady(() => document.querySelector<HTMLElement>(".tl-key:not([aria-disabled])") ?? undefined);
+  whenOpening(pressEscape);
+  whenReplayShown(() => {
+    if (morphT !== null) {
+      window.setTimeout(() => {
+        morphHold.current = { direction: "close", p: morphT };
+        document.querySelector<HTMLElement>(".tl-rp-back")?.click();
+      }, ENTRANCE_OVER_MS);
+      return;
+    }
+    if (replayAt) seekDialTo(Number(replayAt[1]), Number(replayAt[2]));
+    if (params.get("playing") === "1") document.querySelector<HTMLElement>(".tl-rp-play")?.click();
+  });
 }
 
 if (targetDialog === "add") {
