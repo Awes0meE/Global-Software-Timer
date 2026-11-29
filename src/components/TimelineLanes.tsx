@@ -205,7 +205,8 @@ export function laneGroups(day: TimelineDay, view: Viewport, top: readonly strin
   for (const entry of dayList(day)) {
     const running = day.running.get(entry.key);
     if (picked.has(entry.key)) out.top.push(entry.key);
-    else if (intersects(running?.windows, view.start, view.end) || intersects(day.focusByKey.get(entry.key), view.start, view.end)) out.window.push(entry.key);
+    // 窗口 includes the software's 专注 (model.ts), so a tray-only software with 专注 lands here, not under 后台.
+    else if (intersects(running?.windows, view.start, view.end)) out.window.push(entry.key);
     else if (intersects(running?.run, view.start, view.end)) out[runOnly ? "window" : "background"].push(entry.key);
   }
   return out;

@@ -6,6 +6,8 @@ import { invoke } from "../../scripts/ui-preview/tauri-core";
 // The preview's `get_timeline_summary` on a fixed virtual day, 2026-11-28 22:01 local. The preview
 // mock hides OneDrive and Snipaste by default; Snipaste takes the focus now and then.
 const HIDDEN = ["onedrive", "snipaste"];
+/** A game-streaming client: in the tray, takes the 专注 in a fullscreen window without a taskbar button. */
+const TRAY_FOCUS = "parsec";
 const NOW = new Date(2026, 10, 28, 22, 1, 30, 250);
 const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}\+00:00$/;
 
@@ -72,10 +74,13 @@ function expectWellFormed(summary: TimelineSummary) {
     expect(entry.window_seconds).toBeGreaterThanOrEqual(windowed);
   }
 
-  // Focus ⊂ window: the focused software has a window for the whole segment.
+  // Focus ⊂ window: the focused software has a window for the whole segment, except the tray-only one (its
+  // fullscreen window has no taskbar button), which runs for the whole segment.
   const windows = new Map(summary.running.map((entry) => [entry.identity_key, entry.window_intervals]));
+  const sessions = new Map(summary.running.map((entry) => [entry.identity_key, entry.intervals]));
   for (const row of summary.segments.filter((segment) => segment.focus_identity_key !== null)) {
-    const spans = windows.get(row.focus_identity_key ?? "") ?? [];
+    const key = row.focus_identity_key ?? "";
+    const spans = (key === TRAY_FOCUS ? sessions : windows).get(key) ?? [];
     expect(spans.some((span) => ms(span.start) <= ms(row.start) && ms(row.end) <= ms(span.end))).toBe(true);
   }
 
@@ -283,6 +288,18 @@ describe("preview mock timeline", () => {
     for (const entry of yesterday.running) {
       const windowed = entry.window_intervals.reduce((sum, row) => sum + (ms(row.end) - ms(row.start)) / 1000, 0);
       expect(entry.window_seconds).toBe(windowed);
+    }
+  });
+
+  it("has a tray-only software with 专注 and no window span, today and yesterday", async () => {
+    for (const date of ["2026-11-28", "2026-11-27"]) {
+      const summary = await read(date);
+      expectWellFormed(summary);
+      const focus = summary.segments.filter((row) => row.focus_identity_key === TRAY_FOCUS);
+      expect(focus.length).toBeGreaterThan(0);
+      const entry = summary.running.find((item) => item.identity_key === TRAY_FOCUS)!;
+      expect(entry.window_intervals).toEqual([]);
+      expect(summary.software.find((row) => row.identity_key === TRAY_FOCUS)?.display_name).toBe("Parsec");
     }
   });
 

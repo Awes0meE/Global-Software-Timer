@@ -211,6 +211,40 @@ describe("rectRadius", () => {
   });
 });
 
+describe("专注 counts as 窗口", () => {
+  // app:stream is tray-only (no taskbar window) and has the 专注 10:00–11:00, 挂机 10:40–11:00.
+  const day = () =>
+    buildDay({
+      segments: [
+        { start: h(10), end: h(10, 40), key: "app:stream", reason: "tracker_started" },
+        { start: h(10, 40), end: h(11), key: "app:stream", active: false, reason: "activity_changed" },
+      ],
+      running: [{ key: "app:stream", run: [[h(9), h(12)]] }],
+    });
+
+  it("draws 窗口 under the 专注 of a software without a taskbar window, and 后台 only around it", () => {
+    const stream = day().running.get("app:stream")!;
+    expect(stream.pieces.filter((piece) => piece.kind === "window")).toEqual([{ start: h(10), end: h(11), kind: "window" }]);
+    expect(plain(levelsOf(day(), "app:stream"))).toEqual([
+      { start: h(9), end: h(10), level: 1, kind: "后台" },
+      { start: h(10), end: h(10, 40), level: 3, kind: "活跃" },
+      { start: h(10, 40), end: h(11), level: 2, kind: "挂机" },
+      { start: h(11), end: h(12), level: 1, kind: "后台" },
+    ]);
+  });
+
+  it("keeps 运行 ⊇ 窗口 ⊇ 专注 for every software of the ?stress-sized day", () => {
+    const stress = buildDay(stressSpec(5000));
+    const inside = (span: { start: number; end: number }, list: { start: number; end: number }[]) =>
+      list.some((item) => item.start <= span.start && span.end <= item.end);
+    for (const [key, focus] of stress.focusByKey) {
+      const entry = stress.running.get(key)!;
+      for (const span of focus) expect(inside(span, entry.windows)).toBe(true);
+      for (const span of entry.windows) expect(inside(span, entry.run)).toBe(true);
+    }
+  });
+});
+
 describe("the ?stress-sized day", () => {
   it("draws every software's lane for a full-day 视窗 without an algorithmic blow-up, the same every time", () => {
     const { view, scale, width } = fullView(1400);

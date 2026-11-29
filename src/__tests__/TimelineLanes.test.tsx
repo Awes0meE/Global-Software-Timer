@@ -82,6 +82,30 @@ describe("which software get a row", () => {
     expect(rowKeys(container)).toEqual(["app:editor", "app:browser"]);
   });
 
+  it("lists a tray-only software with 专注 under 「展开其他窗口」, not 「展开后台」", async () => {
+    // 专注 counts as 窗口 on the timeline: app:stream never has a taskbar window but has the 专注 09:30–10:00.
+    const user = userEvent.setup();
+    const day = buildDay({
+      segments: [
+        { start: T0 + 9 * HOUR, end: T0 + 9.5 * HOUR, key: "app:editor", reason: "tracker_started" },
+        { start: T0 + 9.5 * HOUR, end: T0 + 10 * HOUR, key: "app:stream" },
+        { start: T0 + 10 * HOUR, end: T0 + 12 * HOUR, key: "app:editor" },
+      ],
+      running: [
+        { key: "app:editor", run: [[T0 + 9 * HOUR, T0 + 12 * HOUR]], windows: [[T0 + 9 * HOUR, T0 + 12 * HOUR]] },
+        { key: "app:stream", run: [[T0 + 8 * HOUR, T0 + 13 * HOUR]] },
+        { key: "app:tray", run: [[T0 + 8 * HOUR, T0 + 13 * HOUR]] },
+      ],
+    });
+    const view = { start: T0 + 9 * HOUR, end: T0 + 13 * HOUR };
+    const { container } = render(<TimelineLanes {...props({ day, view, scale: scaleFor(view, WIDTH), t: T0 + 11 * HOUR, count: 1 })} />);
+    expect(rowKeys(container)).toEqual(["app:editor"]);
+    await user.click(screen.getByRole("button", { name: "展开其他窗口 1 个" }));
+    expect(rowKeys(container, "window")).toEqual(["app:stream"]);
+    await user.click(screen.getByRole("button", { name: "展开后台 1 个" }));
+    expect(rowKeys(container, "background")).toEqual(["app:tray"]);
+  });
+
   it("lists the rows in the day's list order, not by the 视窗's 专注", () => {
     // 10:00–11:20: 浏览器 60 min of 专注, 编辑器 20 min. The ledger puts 浏览器 first; the rainbow runs down the day.
     const view = { start: at(10), end: at(11, 20) };

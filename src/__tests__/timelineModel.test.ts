@@ -336,13 +336,126 @@ describe("运行, 窗口 and 后台", () => {
   });
 });
 
+// On the timeline 窗口 is a taskbar window or 专注 (user decision 2026-11-30): a tray-only software (a fullscreen
+// window without a taskbar button) still has 窗口 ⊇ 专注.
+describe("专注 counts as 窗口", () => {
+  const STREAM_SEGMENTS: SegmentSpec[] = [
+    { start: at(8), end: at(9), key: "app:editor", reason: "tracker_started" },
+    { start: at(9), end: at(10), key: "app:stream" },
+    { start: at(10), end: at(11), key: "app:editor" },
+    { start: at(11), end: at(11, 20), key: "app:stream" },
+    { start: at(11, 20), end: at(11, 30), key: "app:stream", active: false, reason: "activity_changed" },
+    { start: at(11, 30), end: at(12), key: "app:editor" },
+  ];
+  const STREAM_RUNNING: RunningSpec[] = [
+    { key: "app:editor", intervals: [[at(8), at(12)]], windows: [[at(8), at(12)]] },
+    // Tray-only: it runs all morning and never has a taskbar window.
+    { key: "app:stream", intervals: [[at(8), at(12)]] },
+    { key: "app:tray", intervals: [[at(8), at(12)]] },
+  ];
+  const streamDay = () => parseTimeline(summary({ segments: STREAM_SEGMENTS, running: STREAM_RUNNING }));
+
+  it("makes a tray-only software's 专注 its 窗口, inside its 运行", () => {
+    const stream = streamDay().running.get("app:stream")!;
+    expect(stream.windows).toEqual([
+      { start: at(9), end: at(10) },
+      { start: at(11), end: at(11, 30) },
+    ]);
+    expect(stream.run).toEqual([{ start: at(8), end: at(12) }]);
+    expect(stream.pieces).toEqual([
+      { start: at(8), end: at(9), kind: "background" },
+      { start: at(9), end: at(10), kind: "window" },
+      { start: at(10), end: at(11), kind: "background" },
+      { start: at(11), end: at(11, 30), kind: "window" },
+      { start: at(11, 30), end: at(12), kind: "background" },
+    ]);
+    expect(streamDay().running.get("app:tray")!.windows).toEqual([]);
+  });
+
+  it("lists its 专注 under 窗口 in the ledger, so 后台 = 运行 − 窗口 leaves the 专注 out", () => {
+    const rows = ledgerForWindow(streamDay(), at(0), DAY_END).rows;
+    const stream = rows.find((row) => row.key === "app:stream")!;
+    expect(stream).toMatchObject({ focusSeconds: 5400, windowSeconds: 5400, runSeconds: 14400 });
+    expect(stream.runSeconds - stream.windowSeconds).toBe(9000);
+    expect(rows.map((row) => row.key)).toEqual(["app:editor", "app:stream"]);
+    for (const row of rows) {
+      expect(row.windowSeconds).toBeGreaterThanOrEqual(row.focusSeconds);
+      expect(row.runSeconds).toBeGreaterThanOrEqual(row.windowSeconds);
+    }
+  });
+
+  it("counts it in the dock's 窗口 while it has the 专注, and as 后台 when it does not", () => {
+    const day = streamDay();
+    const during = dockAt(day, at(9, 30));
+    expect(during.items.map((item) => [item.key, item.tier])).toEqual([
+      ["app:stream", "focus"],
+      ["app:editor", "window"],
+      ["app:tray", "background"],
+    ]);
+    expect(during.runningCount).toBe(3);
+    expect(during.windowCount).toBe(2);
+    expect(during.line2).toBe("本段 09:00:00–10:00:00 · 运行 3 个 · 窗口 2 个");
+
+    const after = dockAt(day, at(10, 30));
+    expect(after.items.map((item) => [item.key, item.tier])).toEqual([
+      ["app:editor", "focus"],
+      ["app:stream", "background"],
+      ["app:tray", "background"],
+    ]);
+    expect(after.windowCount).toBe(1);
+  });
+
+  it("gives a software in 专注 without a running entry 运行 and 窗口 over its 专注", () => {
+    const day = parseTimeline(
+      summary({ segments: [{ start: at(9), end: at(10), key: "app:ghost", reason: "tracker_started" }] }),
+    );
+    expect(day.running.get("app:ghost")).toMatchObject({
+      run: [{ start: at(9), end: at(10) }],
+      windows: [{ start: at(9), end: at(10) }],
+    });
+    expect(ledgerForWindow(day, at(0), DAY_END).rows[0]).toMatchObject({ focusSeconds: 3600, windowSeconds: 3600, runSeconds: 3600 });
+  });
+
+  it("keeps hidden software hidden: its masked 专注 makes no 窗口", () => {
+    const day = parseTimeline(
+      summary({
+        segments: [
+          { start: at(9), end: at(10), key: null, hidden: true, reason: "tracker_started" },
+          { start: at(10), end: at(11), key: null },
+        ],
+        running: [{ key: "app:tray", intervals: [[at(8), at(12)]] }],
+      }),
+    );
+    expect([...day.running.keys()]).toEqual(["app:tray"]);
+    expect(day.running.get("app:tray")!.windows).toEqual([]);
+    expect(dockAt(day, at(9, 30)).windowCount).toBe(0);
+  });
+
+  it("leaves the time before per-segment collection without 窗口", () => {
+    const day = parseTimeline(
+      summary({
+        status: "collection_started",
+        collectionStartedAt: at(15, 20),
+        segments: [{ start: at(15, 20), end: at(16), key: "app:stream", reason: "tracker_started" }],
+        running: [{ key: "app:stream", intervals: [[at(14), at(17)]] }],
+      }),
+    );
+    expect(day.running.get("app:stream")!.pieces).toEqual([
+      { start: at(14), end: at(15, 20), kind: "running" },
+      { start: at(15, 20), end: at(16), kind: "window" },
+      { start: at(16), end: at(17), kind: "background" },
+    ]);
+  });
+});
+
 describe("ledgerForWindow", () => {
   it("fills every cell over the whole day", () => {
     const day = mainDay();
     expect(rowsOf(day, at(0), DAY_END)).toEqual([
       { name: "编辑器", focus: 10231, active: 8431, window: 19800, switchIns: 2 },
       { name: "浏览器", focus: 6900, active: 5100, window: 7200, switchIns: 1 },
-      { name: "聊天", focus: 5970, active: 5970, window: 4200, switchIns: 2 },
+      // 窗口 includes 专注: 14:30–15:00 has the 专注 without a window span.
+      { name: "聊天", focus: 5970, active: 5970, window: 6000, switchIns: 2 },
       { name: "笔记", focus: 0, active: 0, window: 1200, switchIns: 0 },
     ]);
     const ledger = ledgerForWindow(day, at(0), DAY_END);
@@ -410,11 +523,11 @@ describe("ledgerForWindow", () => {
       }),
     );
     expect(rowsOf(shown, at(0), DAY_END)).toEqual([
-      { name: "可见软件", focus: 5400, active: 5400, window: 0, switchIns: 1 },
-      { name: "隐藏的软件", focus: 3600, active: 1800, window: 0, switchIns: 1 },
+      { name: "可见软件", focus: 5400, active: 5400, window: 5400, switchIns: 1 },
+      { name: "隐藏的软件", focus: 3600, active: 1800, window: 3600, switchIns: 1 },
     ]);
     expect(rowsOf(hidden, at(0), DAY_END)).toEqual([
-      { name: "可见软件", focus: 5400, active: 5400, window: 0, switchIns: 1 },
+      { name: "可见软件", focus: 5400, active: 5400, window: 5400, switchIns: 1 },
     ]);
     expect(windowSummary(shown, at(0), DAY_END)).toEqual({ focusSeconds: 9000, activeSeconds: 7200, idleSeconds: 1800, switches: 2 });
     expect(windowSummary(hidden, at(0), DAY_END)).toEqual({ focusSeconds: 5400, activeSeconds: 5400, idleSeconds: 1800, switches: 2 });
@@ -687,13 +800,13 @@ describe("dockAt", () => {
     expect(dock.overflow).toBe(0);
   });
 
-  it("puts focused background software in the focus tier, counting it only in 运行", () => {
+  it("puts focused software without a window span in the focus tier, counting its 专注 as 窗口", () => {
     const dock = dockAt(day, at(14, 45));
     expect(items(at(14, 45))).toEqual([
       ["app:chat", "focus"],
       ["app:editor", "window"],
     ]);
-    expect(dock.line2).toBe("本段 14:00:30–15:00:00 · 运行 2 个 · 窗口 1 个");
+    expect(dock.line2).toBe("本段 14:00:30–15:00:00 · 运行 2 个 · 窗口 2 个");
   });
 
   it("reads 挂机 with the software's name", () => {
@@ -731,7 +844,7 @@ describe("dockAt", () => {
     const live = mainDay({ generatedAt: at(15, 0, 6) });
     const dock = dockAt(live, at(15, 0, 6));
     expect(dock.line1).toBe("聊天");
-    expect(dock.line2).toBe("本段 14:00:30–15:00:00 · 运行 2 个 · 窗口 1 个");
+    expect(dock.line2).toBe("本段 14:00:30–15:00:00 · 运行 2 个 · 窗口 2 个");
   });
 
   it("does not split tiers before per-segment collection", () => {
