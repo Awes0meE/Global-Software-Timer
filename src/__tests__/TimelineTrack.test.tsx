@@ -9,7 +9,7 @@ import { focusStretches } from "../timeline/dayShape";
 import { fullDayView, type Viewport } from "../timeline/geometry";
 import { parseTimeline, type TimelineDay } from "../timeline/model";
 import { colorProperty, paletteProperties } from "../timeline/palette";
-import { contrast, parseColor, parseRules, token, type Rgba, type Theme } from "./support/css";
+import { contrast, luminance, over, parseColor, parseRules, token, type Rgba, type Theme } from "./support/css";
 import { buildDay, h as utc, HOUR as UTC_HOUR, stressSpec, T0, type SegmentSpec } from "./support/timelineDayBuilder";
 
 // The lanes are their own component (TimelineLanes.test.tsx); here only what the track hands them.
@@ -404,6 +404,173 @@ describe("TimelineTrack 专注 band", () => {
   });
 });
 
+// 挂机 is a faint 45° twill (the lanes' angle and 5px pitch) over the stretch's own colour: inside a pill exactly
+// over the 挂机 time, with crisp ends; over the whole face of a 挂机 pill or tile. Every element says how far it is
+// laid out from one instant (first the day's start, then the pointer's when the wheel turns; --tl-x) and the band how
+// far from there the stripes start on screen (--tl-d); the CSS makes that the background's position. The stripes keep
+// to the band in a drag and hold still on screen while the wheel turns.
+describe("TimelineTrack 挂机 twill", () => {
+  const rules = parseRules(trackCss).rules;
+  /** What every top-level rule naming `selector` declares, later rules winning. */
+  const rule = (selector: string): Record<string, string> =>
+    Object.assign({}, ...rules.filter((item) => item.atRules.length === 0 && item.selectors.includes(selector)).map((item) => item.declarations));
+  // The whole day on 1000px: x = (t - 00:00) / 24h × 1000.
+  const xOf = (t: number) => ((t - at(0)) / (24 * HOUR)) * PLOT_WIDTH;
+  const px = (value: string) => Number.parseFloat(value);
+
+  it("lays a stripe element over exactly the 挂机 inside a pill, and none elsewhere", () => {
+    const { container } = setup();
+    const browser = container.querySelector<HTMLElement>('.tl-pill[data-key="app:browser"]')!;
+    const editor = container.querySelector<HTMLElement>('.tl-pill[data-key="app:editor"]')!;
+    expect(editor.querySelector("u")).toBeNull();
+    const parts = browser.querySelectorAll<HTMLElement>(".tl-face > u");
+    expect(parts).toHaveLength(1);
+    const part = parts[0];
+    // The face starts at the pill's left; the stripes start and end at 10:30 and 11:00 on the plot.
+    const start = px(browser.style.left) + px(part.style.left);
+    expect(start).toBeCloseTo(xOf(at(10, 30)), 1);
+    expect(start + px(part.style.width)).toBeCloseTo(xOf(at(11)), 1);
+    // How far it is laid out from the day's start, where the stripes start: the stripes' phase.
+    expect(px(part.style.getPropertyValue("--tl-x"))).toBeCloseTo(xOf(at(10, 30)), 1);
+    expect(px(browser.style.getPropertyValue("--tl-x"))).toBeCloseTo(px(browser.style.left), 2);
+  });
+
+  it("draws the stripes crisp: the twill alone, no wash and no soft ends", () => {
+    const part = rule(".tl-face > u");
+    expect(part.background ?? "").toBe("");
+    expect(part["background-color"] ?? "").toBe("");
+    // 45° on a square tile; 8 periods of 1/16 of the gradient's length each across a 40px tile: a line every 5px.
+    expect(part["background-image"]).toMatch(/^repeating-linear-gradient\(to bottom right, var\(--tl-twill-ink\) 0 [\d.]+%, .* var\(--tl-twill-ink\) [\d.]+% 6\.25%\)$/);
+    expect(part["background-image"]).not.toMatch(/to right/);
+    expect(trackCss).not.toMatch(/--tl-wash/);
+    expect(part["--tl-twill-ink"]).toBe("var(--tl-twill)");
+  });
+
+  it("keeps the pitch 5px on screen and the phase on the band, at rest and while the band is stretched", () => {
+    const shared = rule(".tl-face > u");
+    expect(shared["background-size"]).toBe("calc(40px * var(--tl-unzoom, 1)) 40px");
+    // --tl-d (on the band, px on screen) carries where the stripes sit from the anchor; stretched back like the tile.
+    expect(shared["background-position"]).toBe("calc(var(--tl-d, 0px) * var(--tl-unzoom, 1) - var(--tl-x, 0px)) 0");
+    for (const selector of [".tl-pill.is-idle .tl-face", ".tl-tile.is-idle .tl-face"]) {
+      for (const name of ["background-image", "background-size", "background-position"]) expect(rule(selector)[name], selector).toBe(shared[name]);
+    }
+    // Hidden software's 挂机 too: the twill comes after the rule that takes the plain faces' sheen away.
+    const twill = rules.findIndex((item) => item.selectors.includes(".tl-tile.is-idle .tl-face") && "background-image" in item.declarations);
+    const plain = rules.findIndex((item) => item.selectors.includes(".tl-tile.is-plain .tl-face") && "background-image" in item.declarations);
+    expect(twill).toBeGreaterThan(plain);
+  });
+
+  it("twills a whole 挂机 pill or tile on its faded face, in the theme's ink for it", () => {
+    const idle = rule(".tl-pill.is-idle .tl-face");
+    expect(idle["background-image"]).toBe(rule(".tl-face > u")["background-image"]);
+    expect(idle["--tl-twill-ink"]).toBe("var(--tl-twill-idle)");
+    expect(rule(".tl-tile.is-idle .tl-face")["--tl-twill-ink"]).toBe(idle["--tl-twill-ink"]);
+    const { container } = setup({ view: { start: at(9), end: at(11) } });
+    const tile = container.querySelector<HTMLElement>(".tl-tile.is-idle")!;
+    // 09:00–11:00 on 1000px: the day's start, where the stripes start, is 4500px to the left.
+    expect(px(tile.style.getPropertyValue("--tl-x"))).toBeCloseTo(px(tile.style.left) + 4500, 2);
+    expect(tile.querySelector("u")).toBeNull();
+  });
+
+  it.each(["light", "dark"] as Theme[])("has its own faint ink in the %s theme", (theme) => {
+    const ink = parseColor(token(theme, "--tl-twill"));
+    expect(ink.a).toBeGreaterThanOrEqual(0.14);
+    expect(ink.a).toBeLessThanOrEqual(0.26);
+    // On a faded 挂机 face: away from the name's ink (light stripes under dark ink, dark ones under light ink).
+    const idle = parseColor(token(theme, "--tl-twill-idle"));
+    expect(idle.a).toBeGreaterThan(0.1);
+    expect(idle.a).toBeLessThanOrEqual(0.36);
+    const name = parseColor(token(theme, "--ink-2"));
+    expect(Math.sign(luminance(idle) - 0.5)).toBe(-Math.sign(luminance(name) - 0.5));
+  });
+
+  it("keeps the stripes in place through a drag, the wheel and the layouts after them", () => {
+    vi.useFakeTimers();
+    try {
+      const day = fixture();
+      function Stateful() {
+        const [view, setView] = useState<Viewport>({ start: at(8), end: at(13) });
+        return <TimelineTrack day={day} view={view} onViewChange={setView} playhead={at(9, 30)} onPlayheadChange={() => {}} />;
+      }
+      const { container } = render(<Stateful />);
+      const hit = container.querySelector<HTMLElement>(".tl-track-hit")!;
+      const band = () => container.querySelector<HTMLElement>(".tl-track-band")!;
+      const bandPan = () => container.querySelector<HTMLElement>(".tl-track-band .tl-track-pan")!;
+      /** Where on screen a stripe of the browser's 挂机 starts, px: the band's transform over the background's origin. */
+      const stripeAt = () => {
+        // Close in (tiles) any element of the band: they all say where the stripes start.
+        const pill = container.querySelector<HTMLElement>('.tl-pill[data-key="app:browser"]') ?? container.querySelector<HTMLElement>("[data-mark]")!;
+        const part = pill.querySelector<HTMLElement>(".tl-face > u") ?? pill;
+        const moved = /translate3d\((-?[\d.]+)px, 0, 0\) scaleX\(([\d.]+)\)/.exec(bandPan().style.transform);
+        const [pan, zoom] = moved ? [Number(moved[1]), Number(moved[2])] : [0, 1];
+        const d = px(band().style.getPropertyValue("--tl-d") || "0");
+        // background-position: --tl-d × --tl-unzoom − --tl-x, inside the stretched layer.
+        const left = px(pill.style.left) + (part === pill ? 0 : px(part.style.left));
+        return pan + zoom * (left - px(part.style.getPropertyValue("--tl-x"))) + d;
+      };
+      /** How far the stripes moved, px, as near as the 5px pitch allows (-2.5..2.5). */
+      const shift = (from: number, to: number) => ((((to - from) % 5) + 7.5) % 5) - 2.5;
+      const rest = stripeAt();
+      // A drag carries the stripes with the band, exactly, and changes nothing of the band's for them per frame.
+      fireEvent.pointerDown(hit, { clientX: 500, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+      fireEvent.pointerMove(hit, { clientX: 504, clientY: 100, buttons: 1, pointerId: 1 });
+      expect(shift(rest, stripeAt())).toBeCloseTo(shift(0, 4), 1);
+      const held = band().style.getPropertyValue("--tl-d");
+      fireEvent.pointerMove(hit, { clientX: 467, clientY: 100, buttons: 1, pointerId: 1 });
+      expect(bandPan().style.transform).not.toBe("");
+      expect(shift(rest, stripeAt())).toBeCloseTo(shift(0, -33), 1);
+      expect(band().style.getPropertyValue("--tl-d")).toBe(held);
+      // Laid out again at rest: where the drag left them.
+      fireEvent.pointerUp(hit, { clientX: 467, clientY: 100, pointerId: 1 });
+      expect(bandPan().style.transform).toBe("");
+      const dropped = stripeAt();
+      expect(shift(rest, dropped)).toBeCloseTo(shift(0, -33), 1);
+      // The wheel zooms around the pointer and the stripes hold still on screen: after every tick, laid out again or
+      // stretched, they are where they were before the wheel turned (not only near the tick before: no slow slide).
+      let laidAgain = false;
+      let stretched = 0;
+      let wheelD: string | undefined;
+      for (let tick = 0; tick < 16; tick += 1) {
+        const first = container.querySelector("[data-mark]");
+        fireEvent.wheel(hit, { deltaY: -40, clientX: 300, clientY: 100 });
+        if (container.querySelector("[data-mark]") !== first) laidAgain = true;
+        expect(Math.abs(shift(dropped, stripeAt())), `tick ${tick}`).toBeLessThan(0.05);
+        if (/scaleX\((?!1\.00000)/.test(bandPan().style.transform)) {
+          stretched += 1;
+          // Nor does the band's --tl-d change while the pointer holds still: the wheel adds no style for the stripes.
+          wheelD ??= band().style.getPropertyValue("--tl-d");
+          expect(band().style.getPropertyValue("--tl-d"), `tick ${tick}`).toBe(wheelD);
+          // The stretched layer itself says nothing more for the stripes than its own --tl-unzoom.
+          expect([...Array.from(bandPan().style)].sort()).toEqual(["--tl-unzoom", "transform"]);
+        }
+      }
+      expect(laidAgain).toBe(true);
+      expect(stretched).toBeGreaterThan(4);
+      // The wheel settles and the band is laid out at rest: still there.
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(bandPan().style.transform).toBe("");
+      expect(Math.abs(shift(dropped, stripeAt()))).toBeLessThan(0.05);
+      // The wheel again, then a drag before it settles: the stripes hold still under the wheel, then go with the band.
+      for (let tick = 0; tick < 3; tick += 1) fireEvent.wheel(hit, { deltaY: 40, clientX: 620, clientY: 100 });
+      expect(Math.abs(shift(dropped, stripeAt()))).toBeLessThan(0.05);
+      fireEvent.pointerDown(hit, { clientX: 620, clientY: 100, button: 0, buttons: 1, pointerId: 2 });
+      fireEvent.pointerMove(hit, { clientX: 640, clientY: 100, buttons: 1, pointerId: 2 });
+      expect(shift(dropped, stripeAt())).toBeCloseTo(shift(0, 20), 1);
+      fireEvent.pointerMove(hit, { clientX: 651, clientY: 100, buttons: 1, pointerId: 2 });
+      expect(shift(dropped, stripeAt())).toBeCloseTo(shift(0, 31), 1);
+      fireEvent.pointerUp(hit, { clientX: 651, clientY: 100, pointerId: 2 });
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(shift(dropped, stripeAt())).toBeCloseTo(shift(0, 31), 1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 describe("TimelineTrack ruler and hover", () => {
   it("hides the label under the playhead's pill without building the ruler again", () => {
     const { container, rerender, props } = setup({ playhead: at(9, 30) });
@@ -738,5 +905,32 @@ describe("TimelineTrack tile names on every palette colour", () => {
     }
     expect(checked).toBeGreaterThan(100);
     expect(worst).toBeGreaterThan(4.5);
+  });
+
+  // A 挂机 tile is its colour faded into --nk-fill, with its name in --ink-2 and the twill behind the name: where a
+  // stripe passes under the name, the name reads at least as well as on the bare face.
+  it.each(["light", "dark"] as Theme[])("never lowers a 挂机 tile name's contrast with its twill in the %s theme", (theme) => {
+    const idle = rules.find((rule) => rule.atRules.length === 0 && rule.selector === ".tl-tile.is-idle .tl-face")!.declarations;
+    expect(idle.color).toBe("var(--ink-2)");
+    const ink = parseColor(token(theme, "--ink-2"));
+    const glass = parseColor(token(theme, "--glass-solid"));
+    const fill = parseColor(token(theme, "--nk-fill"));
+    const idleShare = Number.parseFloat(token(theme, "--tl-idle-mix")) / 100;
+    const twill = parseColor(token(theme, "--tl-twill-idle"));
+    const days = [fixture(), buildDay(stressSpec(800)), ...[2, 5, 9, 16, 24, 36].map(dayOf)];
+    let checked = 0;
+    for (const day of days) {
+      for (const [name, colour] of Object.entries(paletteProperties(day)[theme])) {
+        const swatch = rgba(oklch(colour));
+        // color-mix(in srgb, colour idle%, --nk-fill): premultiplied, then over the glass.
+        const a = idleShare + fill.a * (1 - idleShare);
+        const mixed = (k: "r" | "g" | "b") => (swatch[k] * idleShare + fill[k] * fill.a * (1 - idleShare)) / a;
+        const face = over({ r: mixed("r"), g: mixed("g"), b: mixed("b"), a }, glass);
+        const striped = over(twill, face);
+        checked += 1;
+        expect(contrast(ink, striped), `${theme} ${name} ${colour}`).toBeGreaterThanOrEqual(contrast(ink, face));
+      }
+    }
+    expect(checked).toBeGreaterThan(100);
   });
 });

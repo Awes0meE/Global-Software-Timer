@@ -20,11 +20,10 @@
   --tl-sheen: linear-gradient(to bottom, var(--tl-sheen-hi), transparent 58%);
   /* The tile's dark name needs 4.5:1 on every palette colour: a tile is never darker than this (OKLCH lightness). */
   --tl-tile-floor: 0.62;
-  /* Software without a colour of its own (hidden software): quiet glass, not a grey slab. 挂机 inside a pill: a wash. */
+  /* Software without a colour of its own (hidden software): quiet glass, not a grey slab. */
   --tl-quiet: color-mix(in srgb, var(--ink-2) 15%, var(--glass-solid));
   --tl-quiet-idle: color-mix(in srgb, var(--ink-2) 7%, var(--glass-solid));
   --tl-quiet-edge: color-mix(in srgb, var(--ink-2) 14%, transparent);
-  --tl-wash: color-mix(in srgb, var(--glass-solid) 50%, transparent);
   --tl-card-shadow: 0 10px 20px -12px var(--head-drop), 0 10px 20px -12px var(--head-drop), 0 10px 20px -12px var(--head-drop);
   position: relative;
   padding: 0 22px 12px 18px;
@@ -419,12 +418,13 @@
   transform: scaleX(var(--tl-unzoom, 1));
 }
 
-/* 挂机 inside a stretch: the same hue, washed out, with soft ends. */
+/* 挂机 inside a stretch: the stretch's own colour under a faint twill (below), exactly over the 挂机 time, with
+   crisp ends; the face's rounded corners clip it at a pill's end. */
 .tl-face > u {
+  --tl-twill-ink: var(--tl-twill);
   position: absolute;
   top: 0;
   bottom: 0;
-  background: linear-gradient(to right, transparent, var(--tl-wash) 9px, var(--tl-wash) calc(100% - 9px), transparent);
 }
 
 .tl-pill.is-idle,
@@ -436,7 +436,6 @@
 
 .tl-pill.is-idle .tl-face {
   background-color: color-mix(in srgb, var(--tl-c) var(--tl-idle-mix), var(--nk-fill));
-  background-image: none;
   box-shadow: none;
 }
 
@@ -456,6 +455,31 @@
 .tl-tile.is-plain.is-idle .tl-face {
   background-color: var(--tl-quiet-idle);
   box-shadow: inset 0 0 0 1px var(--tl-quiet-edge);
+}
+
+/* A whole 挂机 stretch or tile: its faded face under the same twill (the lanes' 挂机 is a twill on a faded base),
+   in an ink that leads away from the name's (--tl-twill-idle), so a stripe under a tile's name never dims it. */
+.tl-pill.is-idle .tl-face,
+.tl-tile.is-idle .tl-face {
+  --tl-twill-ink: var(--tl-twill-idle);
+}
+
+/* The twill: the lanes' 1.3px hairlines at 45°, every 5px along the band (LaneStrip.tsx, TWILL_PITCH): a 40 × 40
+   tile of 8 periods, its lines parallel to the diagonal from its top right to its bottom left.
+   Its phase is the band's, not the element's: --tl-x is how far the element is laid out from one instant
+   (TimelineTrack.tsx, Layout.anchor) and --tl-d, on the band, how far from there the stripes start on screen, so
+   the stripes of neighbouring pills line up. They keep to the band, not to the plot as the lanes' do: a drag
+   carries them with the pills (keeping them to the plot would work out every tile's style again per frame of a
+   drag); while the wheel turns they hold still on screen. While the band is stretched (scaleX of the zoom) the
+   tile and --tl-d are stretched back by --tl-unzoom, so the stripes keep their angle, their 5px and their place.
+   The browser keeps a tile's size to 1/64px; a tile of 8 periods keeps what that adds up to across the band
+   under a pixel. */
+.tl-face > u,
+.tl-pill.is-idle .tl-face,
+.tl-tile.is-idle .tl-face {
+  background-image: repeating-linear-gradient(to bottom right, var(--tl-twill-ink) 0 1.15%, transparent 1.4% 4.85%, var(--tl-twill-ink) 5.1% 6.25%);
+  background-size: calc(40px * var(--tl-unzoom, 1)) 40px;
+  background-position: calc(var(--tl-d, 0px) * var(--tl-unzoom, 1) - var(--tl-x, 0px)) 0;
 }
 
 /* Spotlight: everything else steps well back. Hover (after a short rest): everything else eases down to 45%. */
@@ -493,7 +517,6 @@
 
 .tl-tile.is-idle .tl-face {
   background-color: color-mix(in srgb, var(--tl-c) var(--tl-idle-mix), var(--nk-fill));
-  background-image: none;
   box-shadow: none;
   color: var(--ink-2);
 }

@@ -163,12 +163,15 @@
      or the segments read as one pill. */
   --nk-groove: var(--edge-strong);
   /* 时间轴 (v0.5.0). The 全天轨迹 band: how much of a software's colour a pill, a 挂机 stretch and a close-in tile
-     take, and the glass highlights on them (TimelineTrack.css). The software lanes' strip: the strength of 运行's
+     take, the glass highlights on them, and the faint twill over 挂机 (its ink over a pill's colour, and over a 挂机
+     stretch's faded face, away from the name's ink) (TimelineTrack.css). The software lanes' strip: the strength of 运行's
      ribbon, 挂机's twill, the block's frame and the lift under a hovered block (LaneStrip.css), and the drop under
      the lanes' readout (TimelineLanes.css). */
   --tl-pill-mix: 82%;
   --tl-idle-mix: 30%;
   --tl-tile-mix: 38%;
+  --tl-twill: rgba(20, 30, 60, 0.18);
+  --tl-twill-idle: rgba(255, 255, 255, 0.32);
   --tl-sheen-hi: rgba(255, 255, 255, 0.26);
   --tl-bead-hi: rgba(255, 255, 255, 0.4);
   --tl-strip-run: 0.28;
@@ -281,6 +284,8 @@
   --tl-pill-mix: 84%;
   --tl-idle-mix: 44%;
   --tl-tile-mix: 74%;
+  --tl-twill: rgba(0, 0, 0, 0.22);
+  --tl-twill-idle: rgba(0, 0, 0, 0.18);
   --tl-sheen-hi: rgba(255, 255, 255, 0.16);
   --tl-bead-hi: rgba(255, 255, 255, 0.22);
   --tl-strip-run: 0.26;

@@ -96,6 +96,8 @@ const SWAP_MS = 320;
 const ZOOM_LIMITS = [0.6, 1.6] as const;
 /** A blank this wide carries its explanation inside it. */
 const BLANK_LABEL_MIN = 112;
+/** The 挂机 twill's pitch along the band, px: the lanes' (LaneStrip.tsx). */
+const TWILL_PITCH = 5;
 
 type Gesture = "drag" | "wheel";
 
@@ -109,12 +111,17 @@ interface Layout {
   width: number;
   /** Laid out during a drag or the wheel. */
   moving: boolean;
+  /**
+   * The instant the 挂机 twill is measured from (epoch ms): every element of the band says how far it is laid out
+   * from there (--tl-x), and the band says how far from there the stripes start on screen (--tl-d; see Twill).
+   */
+  anchor: number;
 }
 
 const sameView = (left: Viewport, right: Viewport) => left.start === right.start && left.end === right.end;
 const isExact = (view: Viewport) => view.end - view.start <= EXACT_SPAN;
 
-function pickLayout(prev: Layout | null, day: TimelineDay, view: Viewport, width: number, gesture: Gesture | null): Layout {
+function pickLayout(prev: Layout | null, day: TimelineDay, view: Viewport, width: number, gesture: Gesture | null, anchor: number): Layout {
   if (prev && prev.day === day && prev.width === width) {
     if (sameView(prev.view, view) && (gesture !== null || !prev.moving)) return prev;
     if (gesture !== null && prev.moving) {
@@ -125,7 +132,7 @@ function pickLayout(prev: Layout | null, day: TimelineDay, view: Viewport, width
   }
   const span = view.end - view.start;
   const range = gesture === null ? view : { start: Math.max(day.dayStart, view.start - span), end: Math.min(day.dayEnd, view.end + span) };
-  return { day, view, range, width, moving: gesture !== null };
+  return { day, view, range, width, moving: gesture !== null, anchor };
 }
 
 /** The nearest ancestor that scrolls: the pinned ruler and band stick to its top. */
@@ -153,6 +160,23 @@ function usePlotWidth(): [RefObject<HTMLDivElement>, number] {
   }, []);
   return [ref, width];
 }
+
+/**
+ * Where the 挂机 twill's stripes start. At rest and in a drag they keep to the band: `off` px from the instant
+ * `anchor` on screen, so a drag carries them with the pills and nothing of theirs changes per frame. While the wheel
+ * turns they hold still on screen at `still` px (the plot's x), the stripe next to the pointer, whatever the zoom
+ * and the layouts in between; when it stops they keep to the band again from there.
+ */
+interface Twill {
+  anchor: number;
+  off: number;
+  still: number | null;
+}
+
+const modPitch = (x: number) => ((x % TWILL_PITCH) + TWILL_PITCH) % TWILL_PITCH;
+
+/** How far an element of the band is laid out from the twill's anchor, px: the 挂机 twill's phase (TimelineTrack.css). */
+const laidAt = (x: number) => ({ "--tl-x": `${x.toFixed(2)}px` }) as CSSProperties;
 
 interface Mark extends HoverMark {
   /** 挂机 inside the pill, px from its left edge. */
@@ -203,7 +227,9 @@ export function TimelineTrack({
 
   // ---- layout: laid out at rest, moved by a transform during a drag or the wheel
   const layoutRef = useRef<Layout | null>(null);
-  const layout = pickLayout(layoutRef.current, day, view, width, gesture.current);
+  /** The 挂机 twill's stripes; its anchor is the next layout's (Layout.anchor). */
+  const twill = useRef<Twill>({ anchor: day.dayStart, off: 0, still: null });
+  const layout = pickLayout(layoutRef.current, day, view, width, gesture.current, twill.current.anchor);
   layoutRef.current = layout;
   const laidSpan = layout.view.end - layout.view.start;
   const exact = isExact(layout.view);
@@ -217,6 +243,18 @@ export function TimelineTrack({
         : undefined,
     [moved, pan, zoom],
   );
+  // Where the stripes start on screen, from the laid-out anchor (TimelineTrack.css: background-position). In a drag
+  // the anchor is the layout's own, so this stays as it is and no tile's style is worked out again per frame.
+  const tw = twill.current;
+  const twillShift =
+    width <= 0
+      ? 0
+      : tw.still !== null
+        ? modPitch(tw.still - timeToX(layout.anchor, view, width))
+        : tw.anchor === layout.anchor
+          ? modPitch(tw.off)
+          : modPitch(timeToX(tw.anchor, view, width) + tw.off - timeToX(layout.anchor, view, width));
+  const twillStyle = useMemo(() => ({ "--tl-d": `${twillShift.toFixed(2)}px` }) as CSSProperties, [twillShift.toFixed(2)]);
 
   // ---- the playhead and 此刻
   const atNow = day.isToday && Math.abs(playhead - now) < 1000;
@@ -341,6 +379,8 @@ export function TimelineTrack({
       const x0 = laidX(piece.start);
       out.push(<i key={`base-${block.start}`} className="tl-base" style={{ left: x0, width: Math.max(laidX(piece.end) - x0, 3) }} />);
     }
+    // The 挂机 twill starts at the layout's anchor: every element says how far it is from there.
+    const anchorX = laidX(layout.anchor);
     marks.forEach((mark, index) => {
       const key = softwareKey(mark.id);
       const plain = isPlain(day, key) ? " is-plain" : "";
@@ -348,10 +388,10 @@ export function TimelineTrack({
       if (!exact) {
         const w = Math.max(mark.x1 - mark.x0 - 2, 6);
         out.push(
-          <i key={`m-${mark.x0}`} data-mark={index} data-key={key ?? ""} className={`tl-pill${idle}${plain}`} style={{ ...tintStyle(day, key), left: mark.x0 + 1, width: w }}>
+          <i key={`m-${mark.x0}`} data-mark={index} data-key={key ?? ""} className={`tl-pill${idle}${plain}`} style={{ ...tintStyle(day, key), ...laidAt(mark.x0 + 1 - anchorX), left: mark.x0 + 1, width: w }}>
             <span className="tl-face">
               {mark.parts.map((part) => (
-                <u key={part.x0} style={{ left: part.x0 - 1, width: part.x1 - part.x0 }} />
+                <u key={part.x0} style={{ ...laidAt(mark.x0 + part.x0 - anchorX), left: part.x0 - 1, width: part.x1 - part.x0 }} />
               ))}
               {key !== null && w >= PILL_ICON_MIN ? <TrackIcon day={day} id={key} size={16} /> : null}
             </span>
@@ -375,7 +415,7 @@ export function TimelineTrack({
           data-mark={index}
           data-key={key ?? ""}
           className={`tl-tile${w < 36 ? " is-bare" : ""}${idle}${plain}`}
-          style={{ ...tintStyle(day, key), left: mark.x0 + 1, width: w - 2 }}
+          style={{ ...tintStyle(day, key), ...laidAt(mark.x0 + 1 - anchorX), left: mark.x0 + 1, width: w - 2 }}
         >
           <span className="tl-face">
             {key !== null && w >= 22 ? <TrackIcon day={day} id={key} size={16} /> : null}
@@ -547,8 +587,17 @@ export function TimelineTrack({
     if (whole) whole();
     else changeView(fullDayView(current));
   };
+  /** The wheel stops (or a drag takes over): the stripes keep to the band from where the wheel held them. */
+  const settleTwill = () => {
+    const tw = twill.current;
+    const { view: current, width: plot } = latest.current;
+    if (tw.still === null || plot <= 0) return;
+    tw.off = modPitch(tw.still - timeToX(tw.anchor, current, plot));
+    tw.still = null;
+  };
   const endGesture = () => {
     gestureBox.current = null;
+    if (gesture.current === "wheel") settleTwill();
     if (gesture.current === null) return;
     gesture.current = null;
     rerender();
@@ -580,6 +629,14 @@ export function TimelineTrack({
       if (x < 0 || x > plot) return;
       event.preventDefault();
       const deltaY = event.deltaMode === 1 ? event.deltaY * 16 : event.deltaMode === 2 ? event.deltaY * plot : event.deltaY;
+      if (gesture.current !== "wheel") {
+        // The 挂机 twill holds still on screen at the stripe next to the pointer, and is measured from the
+        // pointer's instant, which the wheel zooms around.
+        const tw = twill.current;
+        const from = tw.still ?? timeToX(tw.anchor, base, plot) + tw.off;
+        tw.still = x - modPitch(x - from);
+        tw.anchor = xToTime(x, base, plot);
+      }
       gesture.current = "wheel";
       window.clearTimeout(wheelTimer.current);
       wheelTimer.current = window.setTimeout(() => {
@@ -622,6 +679,7 @@ export function TimelineTrack({
     const dx = event.clientX - held.x;
     if (!held.moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
     held.moved = true;
+    if (gesture.current === "wheel") settleTwill();
     gesture.current = "drag";
     const { width: plot, day: current } = latest.current;
     changeView(panBy(held.view, (-dx / plot) * (held.view.end - held.view.start), current));
@@ -738,7 +796,7 @@ export function TimelineTrack({
               <span>专注</span>
               <span>活跃</span>
             </span>
-            <div className="tl-track-plot tl-track-band" ref={bandRef}>
+            <div className="tl-track-plot tl-track-band" ref={bandRef} style={twillStyle}>
               <i className="tl-groove" />
               <div className="tl-track-clip">
                 <div className="tl-track-pan" style={panStyle}>
