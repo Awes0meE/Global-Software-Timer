@@ -49,14 +49,12 @@ interface HeadCut {
   collar: { x: number; y: number; width: number; height: number; rx: number };
   /** Where the stem ends inside the head. */
   stemTop: number;
-  /** Half the gradient's width: across the leaf. */
-  metalHalf: number;
   /**
-   * The head has its own gradient, in its own units, so the metal runs across the leaf as it does across the stem
-   * (the dial's). Without it the head takes the stem's gradient in its scaled units, which lie wholly short of the
-   * gradient, so the head stays the first stop's colour all over (the key's look).
+   * Half the gradient's width, in head units: across the leaf. The head has its own gradient in its own units, so
+   * the metal runs across the leaf as it does across the stem; the stem's gradient, read in the head's scaled units,
+   * would lie wholly beside the head and paint it the first stop's colour all over.
    */
-  headMetal: boolean;
+  metalHalf: number;
 }
 
 const CUTS: Record<TowerHandCut, HeadCut> = {
@@ -71,7 +69,6 @@ const CUTS: Record<TowerHandCut, HeadCut> = {
     collar: { x: -3.5, y: 22.1, width: 7, height: 1.9, rx: 0.7 },
     stemTop: 6.2,
     metalHalf: 6.5,
-    headMetal: false,
   },
   // The replay dial's, drawn at head 2: windows 3.5 wide in a 12-wide leaf; its stem stops in the collar.
   dial: {
@@ -84,7 +81,6 @@ const CUTS: Record<TowerHandCut, HeadCut> = {
     collar: { x: -4.25, y: 25, width: 8.5, height: 2.2, rx: 0.8 },
     stemTop: 26,
     metalHalf: 6,
-    headMetal: true,
   },
 };
 const BOSS = { y: 27.3, r: 3.3, eye: 1.45 };
@@ -124,11 +120,9 @@ export function TowerHand({ size, reach, head = 1, root = 0, stem, cut = "key", 
         >
           {METAL_STOPS}
         </linearGradient>
-        {shape.headMetal ? (
-          <linearGradient id={`${id}-head-metal`} gradientUnits="userSpaceOnUse" x1={-shape.metalHalf} y1={0} x2={shape.metalHalf} y2={0}>
-            {METAL_STOPS}
-          </linearGradient>
-        ) : null}
+        <linearGradient id={`${id}-head-metal`} gradientUnits="userSpaceOnUse" x1={-shape.metalHalf} y1={0} x2={shape.metalHalf} y2={0}>
+          {METAL_STOPS}
+        </linearGradient>
         <mask id={`${id}-pierce`} maskUnits="userSpaceOnUse" x={0} y={0} width={size} height={size}>
           <rect width={size} height={size} fill="#fff" />
           <g transform={headTransform} fill="#000">
@@ -141,7 +135,7 @@ export function TowerHand({ size, reach, head = 1, root = 0, stem, cut = "key", 
       </defs>
       <g className="tl-hand-metal" mask={`url(#${id}-pierce)`} fill={`url(#${id}-metal)`}>
         <path d={stemPath} />
-        <g transform={headTransform} fill={shape.headMetal ? `url(#${id}-head-metal)` : undefined}>
+        <g transform={headTransform} fill={`url(#${id}-head-metal)`}>
           {boss ? <circle cx={0} cy={BOSS.y} r={BOSS.r} /> : null}
           <rect {...shape.collar} />
           <path d={shape.leaf} />

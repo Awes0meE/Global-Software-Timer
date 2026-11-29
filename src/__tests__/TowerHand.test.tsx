@@ -72,9 +72,12 @@ describe("TowerHand, the replay dial's cut", () => {
     expect(rim("key")).toBeCloseTo(2.5 / 6.3, 3);
   });
 
-  it("leaves the 回放 key's cut as it was", () => {
+  it("draws the 回放 key's cut as the mock key's, with the metal across its head", () => {
     const { container } = render(<TowerHand size={96} reach={30.172} head={0.76} boss />);
     const head = container.querySelector(".tl-hand-metal > g")!;
+    const transform = head.getAttribute("transform")!;
+    // The mock key's head, scaled 0.76 about the hub (48, 48), has its spade's point at (48, 8.3).
+    expect(transform).toBe("translate(48 17.828) scale(0.76)");
     expect(Array.from(head.querySelectorAll("path")).map((path) => path.getAttribute("d"))).toEqual([
       "M0 23.7C3 22.1 6.3 19.4 6.3 16.1C6.3 12.3 2.4 8.9 0 5.1C-2.4 8.9 -6.3 12.3 -6.3 16.1C-6.3 19.4 -3 22.1 0 23.7Z",
       "M0 0C1.2 2.5 3.5 4.1 3.5 6C3.5 7.3 2 7.9 0 8C-2 7.9 -3.5 7.3 -3.5 6C-3.5 4.1 -1.2 2.5 0 0Z",
@@ -87,10 +90,13 @@ describe("TowerHand, the replay dial's cut", () => {
     expect(["x", "y", "width", "height", "rx"].map((name) => collar.getAttribute(name))).toEqual(["-3.5", "22.1", "7", "1.9", "0.7"]);
     // The stem runs up under the spade: 6.2 head units below its point.
     expect(container.querySelector(".tl-hand-metal > path")?.getAttribute("d")).toBe("M46.48 48L47.012 22.54H48.988L49.52 48Z");
-    const gradients = container.querySelectorAll("linearGradient");
-    expect(gradients).toHaveLength(1);
-    expect([gradients[0].getAttribute("x1"), gradients[0].getAttribute("x2")]).toEqual(["43.06", "52.94"]);
-    // Its head takes the stem's gradient (it has no fill of its own).
-    expect(head.hasAttribute("fill")).toBe(false);
+    // The mock key's gradient runs from 41.5 to 54.5 before its 0.76 scale about the hub: 43.06 to 52.94 across
+    // the stem and, through the head's own gradient in its scaled units, across the boss, collar, leaf and spade too.
+    const [stemMetal, headMetal] = Array.from(container.querySelectorAll("linearGradient"));
+    expect([stemMetal.getAttribute("x1"), stemMetal.getAttribute("x2")]).toEqual(["43.06", "52.94"]);
+    expect(head.getAttribute("fill")).toBe(`url(#${headMetal.id})`);
+    expect([headMetal.getAttribute("x1"), headMetal.getAttribute("x2")]).toEqual(["-6.5", "6.5"]);
+    expect(placed(`M${headMetal.getAttribute("x1")} 0L${headMetal.getAttribute("x2")} 0`, transform)).toBe("M43.06 17.828L52.94 17.828");
+    expect(headMetal.querySelectorAll("stop")).toHaveLength(3);
   });
 });
