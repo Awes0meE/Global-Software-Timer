@@ -12,7 +12,7 @@
 //        --out <json>
 //   node scripts/ui-preview/probe.mjs frames --url <u> --size 1440x900 --scroll <selector> [--seconds 5] [--cpu 4]
 //        [[--date 2026-11-22] --time 22:01] [--headed] [--trace <json>] [--out <json>]
-//   node scripts/ui-preview/probe.mjs frames --url <u> --size 1440x900 --gesture drag|wheel --at <selector> [...]
+//   node scripts/ui-preview/probe.mjs frames --url <u> --size 1440x900 --gesture drag|move|wheel --at <selector> [...]
 //   node scripts/ui-preview/probe.mjs frames --url <u> --size 1440x900 --gesture none [...]
 //
 // Viewport       Headless: the page is emulated at WxH (device scale --scale, default 1), with real scrollbars.
@@ -52,7 +52,7 @@
 // --gesture      Instead of scrolling, frames drives real (DevTools) input at the middle of the --at element, one
 //                event every 8ms (a 125 Hz mouse) for the whole run, warm-up included: `drag` presses the left
 //                button there and moves it back and forth (6px a step, up to ±240px, a third of the element's
-//                width at most), `wheel` turns the wheel there (8 notches of deltaY +50, then 8 of −50, so the
+//                width at most), `move` moves the mouse the same way with no button held (a hover), `wheel` turns the wheel there (8 notches of deltaY +50, then 8 of −50, so the
 //                zoom keeps coming back), `none` sends nothing and only records (an animation the --eval
 //                started). The JSON then also says what element was hit at that point (`hit`).
 // --after <js>   frames only: evaluated like --eval once the run is over; its value is `after` in the JSON (e.g. what
@@ -94,7 +94,7 @@ const VALUE_OPTIONS = new Set([
   "url", "size", "date", "time", "scale", "media", "eval", "out", "scroll", "seconds", "cpu", "trace", "settle", "hover",
   "gesture", "at", "after",
 ]);
-const GESTURES = new Set(["drag", "wheel", "none"]);
+const GESTURES = new Set(["drag", "move", "wheel", "none"]);
 const INPUT_STEP_MS = 8;
 const TRACE_CATEGORIES = "devtools.timeline,disabled-by-default-devtools.timeline.frame";
 const WARM_UP_MS = 500;
@@ -170,7 +170,7 @@ function parseArgs(argv) {
   if ((command === "shot" || command === "layout") && !options.out) throw new ProbeExit(1, "--out is required");
   if (command === "frames") {
     if (options.gesture !== undefined) {
-      if (!GESTURES.has(options.gesture)) throw new ProbeExit(1, "--gesture must be drag, wheel or none");
+      if (!GESTURES.has(options.gesture)) throw new ProbeExit(1, "--gesture must be drag, move, wheel or none");
       if (options.scroll) throw new ProbeExit(1, "--gesture and --scroll do not go together");
       if (options.gesture !== "none" && !options.at) throw new ProbeExit(1, `--gesture ${options.gesture} needs --at <selector>`);
     } else if (!options.scroll) {
@@ -734,26 +734,27 @@ function traceFrames(trace) {
   return { source, ...summarize(intervals) };
 }
 
-/** --gesture drag|wheel: real input at `point` until `ms` have passed; returns how many events were sent. */
+/** --gesture drag|move|wheel: real input at `point` until `ms` have passed; returns how many events were sent. */
 async function driveInput(page, gesture, point, ms) {
   const end = Date.now() + ms;
   const { x, y } = point;
   const mouse = (params) => page.send("Input.dispatchMouseEvent", params);
   let sent = 0;
   await mouse({ type: "mouseMoved", x, y });
-  if (gesture === "drag") {
+  if (gesture === "drag" || gesture === "move") {
+    const pressed = gesture === "drag";
     const reach = Math.max(24, Math.min(240, point.width / 3));
     let offset = 0;
     let direction = 1;
-    await mouse({ type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
+    if (pressed) await mouse({ type: "mousePressed", x, y, button: "left", buttons: 1, clickCount: 1 });
     while (Date.now() < end) {
       offset += 6 * direction;
       if (offset >= reach) { offset = reach; direction = -1; } else if (offset <= -reach) { offset = -reach; direction = 1; }
-      await mouse({ type: "mouseMoved", x: x + offset, y, button: "left", buttons: 1 });
+      await mouse(pressed ? { type: "mouseMoved", x: x + offset, y, button: "left", buttons: 1 } : { type: "mouseMoved", x: x + offset, y });
       sent += 1;
       await sleep(INPUT_STEP_MS);
     }
-    await mouse({ type: "mouseReleased", x: x + offset, y, button: "left", buttons: 0, clickCount: 1 });
+    if (pressed) await mouse({ type: "mouseReleased", x: x + offset, y, button: "left", buttons: 0, clickCount: 1 });
   } else {
     while (Date.now() < end) {
       await mouse({ type: "mouseWheel", x, y, deltaX: 0, deltaY: Math.floor(sent / 8) % 2 === 0 ? 50 : -50 });
@@ -779,7 +780,7 @@ async function frames(page, options) {
     }
   }
   let point = null;
-  if (gesture === "drag" || gesture === "wheel") {
+  if (gesture === "drag" || gesture === "move" || gesture === "wheel") {
     point = await evaluate(page, `(() => {
       const element = document.querySelector(${JSON.stringify(options.at)});
       const box = element?.getBoundingClientRect();
