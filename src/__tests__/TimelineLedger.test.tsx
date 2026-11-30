@@ -9,6 +9,7 @@ import { colorProperty } from "../timeline/palette";
 import { at, BANNED_WORDS, DAY_END, DAY_START, timelineFixture } from "./support/timelineFixture";
 import panelsCss from "../components/TimelinePanels.css?raw";
 import { parseRules } from "./support/css";
+import { createHoverStore } from "../timeline/hoverStore";
 import { buildSummary, h, HOUR, MINUTE, T0, T_END } from "./support/timelineDayBuilder";
 
 afterEach(() => {
@@ -197,16 +198,32 @@ describe("TimelineLedger look", () => {
     expect(document.querySelector(".tl-ledger-table")).toHaveClass("is-run-only");
   });
 
-  it("lifts the row of the software hovered anywhere on the page, and reports its own", () => {
-    const onHoverKey = vi.fn();
+  it("frames its own hovered row only (not a hover in the track), dims no other row, and reports it as a ledger hover", () => {
+    const hover = createHoverStore();
     const { rerender, props } = setup();
-    rerender(<TimelineLedger {...props} hoverKey="app:browser" onHoverKey={onHoverKey} />);
-    expect(rowOf("浏览器")).toHaveClass("is-hover");
-    expect(rowOf("编辑器")).not.toHaveClass("is-hover");
+    rerender(<TimelineLedger {...props} hover={hover} />);
+    // A hover in the track (band, lanes) does not mark the ledger.
+    act(() => hover.set("app:browser", "track"));
+    expect(document.querySelectorAll(".tl-ledger .is-hover")).toHaveLength(0);
+    // Its own row under the pointer: the frame, and the page hears it as a ledger hover.
     fireEvent.pointerEnter(rowOf("聊天"));
-    expect(onHoverKey).toHaveBeenLastCalledWith("app:chat");
+    expect(hover.get()).toEqual({ key: "app:chat", source: "ledger" });
+    expect(rowOf("聊天")).toHaveClass("is-hover");
+    expect(rowOf("编辑器")).not.toHaveClass("is-hover");
+    expect(document.querySelectorAll(".tl-ledger tbody tr.is-dim")).toHaveLength(0);
+    // A render keeps the frame.
+    rerender(<TimelineLedger {...props} hover={hover} durationFormat="hours_minutes" />);
+    expect(rowOf("聊天")).toHaveClass("is-hover");
     fireEvent.pointerLeave(rowOf("聊天"));
-    expect(onHoverKey).toHaveBeenLastCalledWith(null);
+    expect(hover.get().key).toBeNull();
+    expect(rowOf("聊天")).not.toHaveClass("is-hover");
+
+    // The frame: the row's ring alone, after the spotlight's so a spotlit row shows it too; no face, no lift.
+    const rules = parseRules(panelsCss).rules.filter((rule) => rule.atRules.length === 0);
+    const hovered = rules.filter((rule) => rule.selector === ".tl-ledger-table tbody tr:is(:hover, .is-hover)");
+    expect(hovered.map((rule) => rule.declarations)).toEqual([{ "--tl-ledger-ring": "var(--tl-frame)" }]);
+    const spot = rules.findIndex((rule) => rule.selector === ".tl-ledger-table tbody tr.is-spotlit");
+    expect(rules.indexOf(hovered[0])).toBeGreaterThan(spot);
   });
 
   it("steps the other rows back under a spotlight in the 视窗", () => {

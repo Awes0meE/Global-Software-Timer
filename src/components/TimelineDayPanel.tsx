@@ -1,5 +1,6 @@
 import type { DurationFormat } from "../api";
 import type { Viewport } from "../timeline/geometry";
+import type { HoverStore } from "../timeline/hoverStore";
 import { isEmptyDay, windowRangeLabel, type TimelineDay } from "../timeline/model";
 import { useFrameView } from "../timeline/useFrameView";
 import { HelpPopover } from "./ActiveTimeHelpPopover";
@@ -13,16 +14,18 @@ export interface TimelineDayPanelProps {
   /** Controlled, as on `TimelineTrack` (apply every `onViewChange` synchronously). */
   view: Viewport;
   onViewChange: (view: Viewport) => void;
-  /** Epoch ms, controlled. */
+  /** Epoch ms, controlled: where the 这一刻 line stands. */
   playhead: number;
   onPlayheadChange: (t: number) => void;
+  /** The 这一刻 switch, controlled: the line follows the pointer over the track (`TimelineTrack.follow`). */
+  follow?: boolean;
+  onFollowChange?: (follow: boolean) => void;
   /** 聚光 (the ledger's), for the track, the lanes and the dock; a key that is not software of the day counts as none. */
   spotlightKey?: string | null;
-  /** A lane's label was pressed: the page toggles the 聚光 on it. */
+  /** A software was clicked on the track (a pill, a lane): the page toggles the 聚光 on it. */
   onSpotlight?: (key: string) => void;
-  /** The software hovered anywhere on the page (band, lanes, ledger). */
-  hoverKey?: string | null;
-  onHoverKey?: (key: string | null) => void;
+  /** The page's hover (hoverStore.ts), for the band and the lanes. */
+  hover?: HoverStore;
   /** The 视窗 is 自动's: the track marks a short lone stretch left outside it at that end of the axis. */
   auto?: boolean;
   /** An edge mark or a double-click asked for the whole day. */
@@ -37,8 +40,9 @@ export interface TimelineDayPanelProps {
 const WHOLE_SPAN_MS = 8 * 3_600_000;
 
 /**
- * 全天轨迹: the panel head (title, the ? popover with the lanes' legend, the 视窗's range when zoomed in, the
- * 包含隐藏软件 switch), then the track with its lanes, or 这一天没有记录.
+ * 全天轨迹: the panel head (title, the ? popover with the lanes' legend, the 这一刻 switch, the 视窗's range when
+ * zoomed in, the 包含隐藏软件 switch), then the track with its lanes, or 这一天没有记录 (and no 这一刻 switch: there
+ * is no track for its line).
  */
 export function TimelineDayPanel({
   day,
@@ -46,10 +50,11 @@ export function TimelineDayPanel({
   onViewChange,
   playhead,
   onPlayheadChange,
+  follow = false,
+  onFollowChange,
   spotlightKey = null,
   onSpotlight,
-  hoverKey = null,
-  onHoverKey,
+  hover,
   auto = false,
   onWholeDay,
   includeHidden,
@@ -71,6 +76,22 @@ export function TimelineDayPanel({
           <p>挂机：窗口在最前面，但 5 分钟以上没有键鼠操作。停手后的前 5 分钟仍算活跃。</p>
           <p>每 5 秒记一次，更短的切换记不下来。</p>
         </HelpPopover>
+        {empty ? null : (
+          <button
+            className={`tl-check${follow ? " is-on" : ""}`}
+            type="button"
+            role="checkbox"
+            aria-checked={follow}
+            onClick={() => onFollowChange?.(!follow)}
+          >
+            <span className="tl-check-box" aria-hidden="true">
+              <svg viewBox="0 0 12 12" width="12" height="12">
+                <path d="M2.6 6.2 4.9 8.5 9.4 3.6" />
+              </svg>
+            </span>
+            这一刻
+          </button>
+        )}
         {whole ? null : <span className="panel-count">{windowRangeLabel(day, counted.start, counted.end)}</span>}
         <span className="tl-hidden-toggle">
           <span aria-hidden="true">包含隐藏软件</span>
@@ -97,10 +118,10 @@ export function TimelineDayPanel({
           onViewChange={onViewChange}
           playhead={playhead}
           onPlayheadChange={onPlayheadChange}
+          follow={follow}
           spotlightKey={spot}
           onSpotlight={onSpotlight}
-          hoverKey={hoverKey}
-          onHoverKey={onHoverKey}
+          hover={hover}
           durationFormat={durationFormat}
           auto={auto}
           onWholeDay={onWholeDay}

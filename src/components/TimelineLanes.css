@@ -18,7 +18,7 @@
   align-items: center;
 }
 
-/* A quiet plate under the hovered or spotlit row, across the label and the plot. */
+/* A quiet plate under the spotlit row, across the label and the plot; the hovered row's frame is drawn on it too. */
 .tl-lanes-plate {
   position: absolute;
   inset: 0 -10px 0 -8px;
@@ -36,6 +36,17 @@
 
 .tl-lanes-row.is-spot .tl-lanes-plate {
   box-shadow: inset 0 0 0 1px var(--rule);
+}
+
+/* The software under the pointer (in the track or the ledger): its selection frame, a faint accent line, and no
+   fill of its own (a spotlit row keeps its plate). */
+.tl-lanes-row.is-hover .tl-lanes-plate {
+  opacity: 1;
+  box-shadow: inset 0 0 0 1px var(--tl-frame);
+}
+
+.tl-lanes-row.is-hover:not(.is-hot) .tl-lanes-plate {
+  background: none;
 }
 
 .tl-lanes-label {
@@ -117,16 +128,13 @@
   left: 0;
 }
 
-/* A hover anywhere on the page quiets the other rows; the spotlight steps them well back. */
-.tl-lanes-row.is-quiet :is(.tl-lanes-label, .tl-lanes-strip) {
-  opacity: 0.42;
-}
-
+/* The spotlight steps the other rows well back; a hover changes no other row. */
 .tl-lanes-row.is-dim :is(.tl-lanes-label, .tl-lanes-strip) {
   opacity: 0.2;
 }
 
-.tl-lanes-row.is-dim.is-hot :is(.tl-lanes-label, .tl-lanes-strip) {
+/* Under a spotlight the framed row comes halfway back. */
+.tl-lanes-row.is-dim.is-hover :is(.tl-lanes-label, .tl-lanes-strip) {
   opacity: 0.7;
 }
 

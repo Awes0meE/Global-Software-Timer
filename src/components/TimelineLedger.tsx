@@ -4,6 +4,8 @@ import type { DurationFormat } from "../api";
 import { formatDurationZh } from "../i18n";
 import { MOTION_EASE, MOTION_EASE_IN, motionReduced, motionScale } from "../motion";
 import type { Viewport } from "../timeline/geometry";
+import { createHoverStore, frameKeys, type Hover, type HoverStore } from "../timeline/hoverStore";
+import { markSoftwareClick } from "../timeline/softwareClick";
 import {
   clockLabel,
   isEmptyDay,
@@ -37,10 +39,11 @@ export interface TimelineLedgerProps {
   spotlightKey: string | null;
   /** A row's click (its key, or null on the spotlit row), Esc anywhere on the page, and the cases above. */
   onSpotlightChange: (key: string | null) => void;
-  /** The software hovered anywhere on the page (band, lanes, ledger): its row lifts. */
-  hoverKey?: string | null;
-  /** The pointer came onto a row (its key) or left it (null). */
-  onHoverKey?: (key: string | null) => void;
+  /**
+   * The page's hover (hoverStore.ts). A row under the pointer is told as a ledger hover and gets the frame; a hover
+   * in the track does not mark the ledger. Without one the ledger keeps its own.
+   */
+  hover?: HoverStore;
 }
 
 const BEFORE_COLLECTION_HINT = "这一天还没窗口记录，运行含后台运行";
@@ -102,8 +105,7 @@ export function TimelineLedger({
   durationFormat = "decimal_hours",
   spotlightKey,
   onSpotlightChange,
-  hoverKey = null,
-  onHoverKey,
+  hover: hoverProp,
 }: TimelineLedgerProps) {
   const { start: a, end: b } = useFrameView(view, day);
   const ledger = useMemo(() => ledgerForWindow(day, a, b), [day, a, b]);
@@ -116,6 +118,16 @@ export function TimelineLedger({
   const [fold, setFold] = useState({ open: false, date: day.date });
   if (fold.date !== day.date) setFold({ open: false, date: day.date });
   const open = fold.open && fold.date === day.date;
+
+  // The ledger frames only its own hover (a row under the pointer), straight on the DOM: no render, and written
+  // again after every render of the table.
+  const [ownHover] = useState(createHoverStore);
+  const hover = hoverProp ?? ownHover;
+  const ledgerKey = (next: Hover) => (next.source === "ledger" ? next.key : null);
+  useLayoutEffect(() => {
+    frameKeys(bodyRef.current, "tr", ledgerKey(hover.get()));
+  });
+  useEffect(() => hover.subscribe((next) => frameKeys(bodyRef.current, "tr", ledgerKey(next))), [hover]);
 
   const change = useRef(onSpotlightChange);
   change.current = onSpotlightChange;
@@ -344,16 +356,18 @@ export function TimelineLedger({
             const share = barOf(row) / most;
             const solid = runOnly || row.focusSeconds <= 0 ? 1 : row.activeSeconds / row.focusSeconds;
             const state = pressed ? "is-spotlit" : spotInView ? "is-dim" : "";
-            const classes = `${state}${hoverKey === row.key ? " is-hover" : ""}`.trim();
             return (
               <tr
                 key={row.key}
                 data-key={row.key}
-                className={classes || undefined}
+                className={state || undefined}
                 style={tint}
-                onClick={() => onSpotlightChange(pressed ? null : row.key)}
-                onPointerEnter={onHoverKey ? () => onHoverKey(row.key) : undefined}
-                onPointerLeave={onHoverKey ? () => onHoverKey(null) : undefined}
+                onClick={(event) => {
+                  markSoftwareClick(event.nativeEvent);
+                  onSpotlightChange(pressed ? null : row.key);
+                }}
+                onPointerEnter={() => hover.set(row.key, "ledger")}
+                onPointerLeave={() => hover.release(row.key, "ledger")}
               >
                 <td>
                   <span className="tl-ledger-name">

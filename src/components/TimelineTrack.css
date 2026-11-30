@@ -12,7 +12,6 @@
   --pill: 32px;
   --pad: 6px;
   --groove: calc(var(--pill) + var(--pad) * 2 + 8px);
-  --slide: calc(340ms * var(--motion-scale));
   --tl-groove: color-mix(in srgb, var(--head-rule) 44%, transparent);
   --tl-base: color-mix(in srgb, var(--chip) 85%, transparent);
   /* A pill is its colour softened into the glass (--tl-pill-mix); 挂机 is the same hue, faded (--tl-idle-mix);
@@ -80,8 +79,10 @@
 
 /* Their own layers while a drag or the wheel moves them, so a frame only composites; at rest they paint crisp. So
    are the playhead and what rides it (the 这一刻 card above all: repainted where it moved, it cost a busy day's
-   drag several ms a frame) and the crosshair with its bright ruler. */
-.tl-track[data-gesture] :is(.tl-track-pan, .tl-track-playhead, .tl-track-dock, .tl-run-dot, .tl-cross, .tl-lens, .tl-lens > div) {
+   drag several ms a frame) and the crosshair with its bright ruler; and the line and what rides it all the while
+   这一刻 is on, since they follow the pointer frame by frame. */
+.tl-track[data-gesture] :is(.tl-track-pan, .tl-track-playhead, .tl-track-dock, .tl-run-dot, .tl-cross, .tl-lens, .tl-lens > div),
+.tl-track[data-follow] :is(.tl-track-playhead, .tl-track-dock, .tl-run-dot) {
   will-change: transform;
 }
 
@@ -488,15 +489,23 @@
   background-position: calc(var(--tl-d, 0px) * var(--tl-unzoom, 1) - var(--tl-x, 0px)) 0;
 }
 
-/* Spotlight: everything else steps well back. Hover (after a short rest): everything else eases down to 45%. */
+/* Spotlight: everything else steps well back. Hover (anywhere on the page): the software's pills get a frame in
+   the accent colour, the ledger's and the lanes' frame; nothing else changes. Under a spotlight a framed pill comes
+   halfway back. */
 .tl-pill.is-dim,
 .tl-tile.is-dim {
   opacity: 0.2;
 }
 
-.tl-pill.is-quiet,
-.tl-tile.is-quiet {
-  opacity: 0.45;
+.tl-pill.is-hover,
+.tl-tile.is-hover {
+  outline: 1px solid var(--tl-frame);
+  outline-offset: 1px;
+}
+
+.tl-pill.is-dim.is-hover,
+.tl-tile.is-dim.is-hover {
+  opacity: 0.7;
 }
 
 /* Close in (2 hours or less) every stretch is its own named tile. */
@@ -642,13 +651,8 @@
   transform: rotate(45deg);
 }
 
-/* The playhead and everything riding it slide to a click or a key; a drag or the wheel carries them. */
-.tl-track.is-live:not([data-gesture]) :is(.tl-track-playhead, .tl-track-dock, .tl-track-notch, .tl-run-dot) {
-  transition: transform var(--slide) var(--ease);
-}
-
-/* The software lanes (TimelineLanes.tsx). They sit above the track's hit area and take their own pointer; the
-   playhead and the 此刻 line still pass over them. */
+/* The software lanes (TimelineLanes.tsx). They sit above the track's hit area and take their own clicks; a drag in
+   their plot pans the 视窗 and the wheel zooms it (the track's, on this box). The line and 此刻 pass over them. */
 .tl-track-lanes {
   position: relative;
   z-index: 2;
@@ -690,7 +694,7 @@
   touch-action: none;
 }
 
-.tl-track[data-gesture="drag"] :is(.tl-track-hit, .tl-track-head-hit) {
+.tl-track[data-gesture="drag"] :is(.tl-track-hit, .tl-track-head-hit, .tl-track-lanes) {
   cursor: grabbing;
 }
 
@@ -717,6 +721,12 @@
   position: absolute;
   top: -5px;
   left: -4.5px;
+}
+
+/* At 此刻 the line's own pill says it; near the line's pill 此刻's label gives way. */
+.tl-track-now.is-under,
+.tl-track-now.is-near em {
+  opacity: 0;
 }
 
 .tl-track-now em {
@@ -763,6 +773,10 @@
 .tl-track-playhead em .lamp {
   width: 7px;
   height: 7px;
+}
+
+.tl-track-playhead:not(.is-now) em .lamp {
+  display: none;
 }
 
 .tl-track-playhead i {

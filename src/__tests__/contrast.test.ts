@@ -159,6 +159,7 @@ const COMBOS: Combo[] = [
   // Accent is a graphic colour (focus ring, selection marks).
   { name: "--accent on G", threshold: GRAPHIC, pair: (s) => [s.colour("--accent"), s.G] },
   { name: "--accent on glass-solid", threshold: GRAPHIC, pair: (s) => [s.colour("--accent"), s.solid] },
+  // The timeline's hover frame (--tl-frame) is deliberately faint (user decision 2026-11-30), so it has no pair here.
   { name: "--ink on accent 30% over G (selection)", threshold: TEXT, pair: (s) => [s.colour("--ink"), over(accentAt(s, 0.3), s.G)] },
   { name: "--ink on accent 16% over G (mark)", threshold: TEXT, pair: (s) => [s.colour("--ink"), over(accentAt(s, 0.16), s.G)] },
   // --muted on chip in the settings panels (G) and in the statistics and achievements bars straight on the

@@ -102,7 +102,7 @@
   padding-bottom: 2px;
 }
 
-/* Same look as the 统计 page's switch (.stats-hidden-toggle). */
+/* Same look as the 统计 page's switch (.stats-hidden-toggle), at the end of the row. */
 .tl-hidden-toggle {
   display: inline-flex;
   flex: none;
@@ -112,6 +112,75 @@
   color: var(--ink-2);
   font-size: 13px;
   white-space: nowrap;
+}
+
+/* 这一刻: a tick box after the title and its 「?」 (the user's pick over a switch). */
+.tl-check {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  margin-left: 6px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-2);
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tl-check:hover {
+  color: var(--ink);
+}
+
+.tl-check-box {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 3.5px;
+  box-shadow: inset 0 0 0 1.5px var(--edge-strong);
+}
+
+/* The accent fill, a layer of its own: only its opacity moves. */
+.tl-check-box::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity calc(120ms * var(--motion-scale)) var(--ease);
+}
+
+.tl-check:hover .tl-check-box {
+  box-shadow: inset 0 0 0 1.5px var(--ink-2);
+}
+
+.tl-check-box svg {
+  position: relative;
+  fill: none;
+  stroke: var(--on-accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+}
+
+.tl-check.is-on .tl-check-box {
+  box-shadow: none;
+}
+
+.tl-check.is-on .tl-check-box::before {
+  opacity: 1;
+}
+
+.tl-check.is-on .tl-check-box svg {
+  opacity: 1;
 }
 
 .tl-day-empty {
@@ -184,14 +253,12 @@
   font-size: 12px;
 }
 
-/* A row under the pointer, or whose software is hovered anywhere on the page, lifts onto a soft key face. */
+/* A row: its face and ring are drawn by its cells (the spotlit row's key face; the hovered row's frame, below). */
 .tl-ledger-table tbody tr {
   --tl-ledger-face: transparent;
   --tl-ledger-ring: transparent;
   cursor: pointer;
-  transition:
-    opacity calc(220ms * var(--motion-scale)) var(--ease),
-    transform calc(220ms * var(--motion-scale)) var(--ease);
+  transition: opacity calc(220ms * var(--motion-scale)) var(--ease);
 }
 
 .tl-ledger-table tbody td {
@@ -199,9 +266,7 @@
   box-shadow:
     inset 0 1px 0 var(--tl-ledger-ring),
     inset 0 -1px 0 var(--tl-ledger-ring);
-  transition:
-    background-color calc(180ms * var(--motion-scale)) var(--ease),
-    box-shadow calc(180ms * var(--motion-scale)) var(--ease);
+  transition: background-color calc(180ms * var(--motion-scale)) var(--ease);
 }
 
 .tl-ledger-table tbody td:first-child {
@@ -218,16 +283,6 @@
     inset -1px 0 0 var(--tl-ledger-ring);
 }
 
-.tl-ledger-table tbody tr:is(:hover, .is-hover) {
-  --tl-ledger-face: var(--chip);
-  --tl-ledger-ring: color-mix(in srgb, var(--c) 26%, transparent);
-  transform: translateY(-1px);
-}
-
-.tl-ledger-table tbody tr:active {
-  transform: none;
-}
-
 .tl-ledger-table tbody tr.is-spotlit {
   --tl-ledger-face: var(--on);
   --tl-ledger-ring: var(--edge-strong);
@@ -235,6 +290,16 @@
 
 .tl-ledger-table tbody tr.is-dim {
   opacity: 0.42;
+}
+
+/* The row under the pointer: its selection frame, a faint accent line, and nothing else (no face, no lift). A
+   hover in the track does not mark the ledger. Under a spotlight a framed row comes halfway back. */
+.tl-ledger-table tbody tr:is(:hover, .is-hover) {
+  --tl-ledger-ring: var(--tl-frame);
+}
+
+.tl-ledger-table tbody tr.is-dim:is(:hover, .is-hover) {
+  opacity: 0.7;
 }
 
 .tl-ledger-table .is-strong {
@@ -448,16 +513,8 @@
   transition-property: opacity;
 }
 
-:root[data-motion="reduced"] .tl-ledger-table tbody tr:is(:hover, .is-hover) {
-  transform: none;
-}
-
 @media (prefers-reduced-motion: reduce) {
   :is(.tl-ledger-table tbody tr, .tl-ledger-chevron) {
     transition-property: opacity;
-  }
-
-  .tl-ledger-table tbody tr:is(:hover, .is-hover) {
-    transform: none;
   }
 }

@@ -9,6 +9,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
@@ -16,6 +17,8 @@ import {
 import type { DurationFormat } from "../api";
 import { formatClock } from "../i18n";
 import { MOTION_EASE, motionReduced, motionScale } from "../motion";
+import { createHoverStore, frameKeys, type HoverStore } from "../timeline/hoverStore";
+import { markSoftwareClick } from "../timeline/softwareClick";
 import { autoFit, DESKTOP, focusStretches, HIDDEN, nowOf, recordedBlocks, softwareKey } from "../timeline/dayShape";
 import { centeredView, clampView, fullDayView, panBy, timeToX, wheelZoom, xToTime, type Viewport } from "../timeline/geometry";
 import {
@@ -24,14 +27,18 @@ import {
   dockAt,
   focusBandAt,
   formatReadoutClock,
+  initialPlayhead,
   runningSteps,
   softwareName,
+  windowRangeLabel,
+  type DockState,
   type Interval,
+  type RunStep,
   type TimelineDay,
 } from "../timeline/model";
 import { TimelineDock } from "./TimelineDock";
 import { TimelineLanes } from "./TimelineLanes";
-import { TrackHover, type HoverMark } from "./TimelineTrackHover";
+import { markAt, TrackHover, type HoverMark } from "./TimelineTrackHover";
 import {
   EdgeGlyph,
   HOUR,
@@ -57,17 +64,29 @@ export interface TimelineTrackProps {
    */
   view: Viewport;
   onViewChange: (view: Viewport) => void;
-  /** The playhead, epoch ms, controlled. The track only ever asks for instants in [00:00, 此刻]. */
+  /**
+   * The playhead, epoch ms, controlled: where the line stands while 这一刻 is on. The track only ever asks for
+   * instants in [00:00, 此刻]. While the line follows the pointer the page hears of it when the pointer leaves the
+   * plot (or a key moves it, or 这一刻 is turned off), not on every move.
+   */
   playhead: number;
   onPlayheadChange: (t: number) => void;
+  /**
+   * 这一刻 (the panel's switch). Off: no line, no time chip, no 这一刻 card; the grey crosshair follows the pointer.
+   * On: the line, its chip and the card follow the pointer over the plot without a click and stay where they were
+   * when it leaves; the crosshair is not drawn. Default off.
+   */
+  follow?: boolean;
   /** The spotlit software (the ledger's 聚光): everything else steps back. A key the day does not have is none. */
   spotlightKey?: string | null;
-  /** A software's label in the lanes was pressed: toggle the spotlight on it (the page decides). */
+  /** A software was clicked (a band pill, a lane's label or row): toggle the spotlight on it (the page decides). */
   onSpotlight?: (key: string) => void;
-  /** The software hovered anywhere on the page (band, lanes, ledger), or null: everything else quiets down. */
-  hoverKey?: string | null;
-  /** The band or the lanes report the software under the pointer; null when the pointer leaves it. */
-  onHoverKey?: (key: string | null) => void;
+  /**
+   * The page's hover (hoverStore.ts): the software under the pointer gets a selection frame on its pills and its lane,
+   * written to the DOM without a render. The band and the lanes report into it as a track hover. Without one the track
+   * keeps its own.
+   */
+  hover?: HoverStore;
   /** For the lanes' readouts. */
   durationFormat?: DurationFormat;
   /** The 视窗 is 自动's: a short lone stretch `autoFit` left outside it gets a chip at that end of the axis. */
@@ -107,6 +126,10 @@ const REACH: Record<Gesture, number> = { drag: 1, wheel: 0.7 };
 const BLANK_LABEL_MIN = 112;
 /** The 挂机 twill's pitch along the band, px: the lanes' (LaneStrip.tsx). */
 const TWILL_PITCH = 5;
+/** The line closes most of its distance to the pointer in about this long, ms (the crosshair's pace). */
+const LINE_FOLLOW_MS = 58;
+/** While the pointer sweeps, the 这一刻 card says something new at most this often, ms (its place follows every frame). */
+const CARD_MS = 80;
 
 type Gesture = "drag" | "wheel";
 
@@ -192,14 +215,101 @@ interface Mark extends HoverMark {
   parts: { x0: number; x1: number }[];
 }
 
+/** The step of 运行 at `t`, if any (the steps are sorted and do not overlap). */
+function stepAt(steps: RunStep[], t: number): RunStep | undefined {
+  let low = 0;
+  let high = steps.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (steps[middle].end <= t) low = middle + 1;
+    else high = middle;
+  }
+  const step = steps[low];
+  return step && step.start <= t && t < step.end ? step : undefined;
+}
+
+/** Where the line and what rides it go for the instant `t`: the render and the per-frame painter both use it. */
+interface LineLook {
+  /** px in the plot. */
+  x: number;
+  /** Inside the 视窗. */
+  shown: boolean;
+  atNow: boolean;
+  /** The pill's clock, half its width, and how far it is moved to stay inside the groove at an end of the plot. */
+  label: string;
+  half: number;
+  shift: number;
+  /** The 运行 dot's height; NaN where nothing runs. */
+  runY: number;
+}
+
+type Running = { steps: RunStep[]; max: number };
+
+function lineLook(day: TimelineDay, view: Viewport, width: number, now: number, running: Running, t: number): LineLook {
+  const atNow = day.isToday && Math.abs(t - now) < 1000;
+  const x = timeToX(t, view, width);
+  const shown = width > 0 && t >= view.start && t <= view.end;
+  const label = isExact(view) ? formatReadoutClock(day, t) : clockLabel(day, t);
+  const half = (label.length * 6.8 + 18 + (atNow ? 14 : 0)) / 2;
+  const shift = Math.max(0, half - 6 - x) - Math.max(0, x + half - (width + 6));
+  const step = shown ? stepAt(running.steps, t) : undefined;
+  const runY = step ? RUN_H - 1 - (step.count / running.max) * (RUN_H - 5) : Number.NaN;
+  return { x, shown, atNow, label, half, shift, runY };
+}
+
+/** What the 这一刻 card says: it is rendered again only when this changes. */
+const dockLookOf = (dock: DockState) =>
+  `${dock.status}|${dock.items.map((item) => `${item.key}:${item.tier}`).join(",")}|${dock.overflow}|${dock.line1}|${dock.line2}`;
+
+interface DockBox {
+  width: number;
+  icons: number;
+  focus: boolean;
+}
+
+/** The card's left edge and its notch, px: the software with the 专注 sits under the line; at an end of the plot the card stops. */
+function dockPlace(x: number, box: DockBox, width: number): { left: number; notch: number } {
+  // The card is 12px + icons + 10px + the 40px focus tile + text.
+  const anchor = box.focus ? 12 + (box.icons > 0 ? box.icons + 10 : 0) + 20 : box.width / 2;
+  const left = Math.min(Math.max(x - anchor, -6), Math.max(-6, width + 6 - box.width));
+  const notch = Math.min(Math.max(x - left, 18), Math.max(18, box.width - 18));
+  return { left, notch };
+}
+
+/** The slider's reading: the line's instant and what had the 专注 then, or (这一刻 off) the 视窗. */
+function valueOf(day: TimelineDay, view: Viewport, t: number | null): { now: number; text: string } {
+  if (t === null) {
+    return { now: Math.round(((view.start + view.end) / 2 - day.dayStart) / 1000), text: `视窗 ${windowRangeLabel(day, view.start, view.end)}` };
+  }
+  const dock = dockAt(day, t);
+  return { now: Math.round((t - day.dayStart) / 1000), text: `${formatReadoutClock(day, t)}，${dock.status === "focus" ? `专注 ${dock.line1}` : dock.line1}` };
+}
+
+/**
+ * The ruler's labels the line's pill or 此刻's label would cover step aside: an attribute on the laid-out labels (and
+ * their bright copies in the hover's lens), so the ruler is not built again as the line or a zoom moves. Everything
+ * in the laid-out px.
+ */
+function yieldLabels(root: HTMLElement, play: { x: number; shift: number; half: number } | null, now: { x: number; label: boolean } | null) {
+  for (const label of root.querySelectorAll<HTMLElement>(".tl-tick em[data-x]")) {
+    const x = Number(label.dataset.x);
+    const covered =
+      (play !== null && Math.abs(x - (play.x + play.shift)) < play.half + 18) || (now !== null && Math.abs(x - now.x) < (now.label ? 64 : 24));
+    label.toggleAttribute("data-yield", covered);
+  }
+}
+
 /**
  * 全天轨迹: the ruler, the 专注 band (a pill per stretch in its software's colour; close in, a named tile per stretch
  * as recorded) with its 活跃 underline, 运行, the 「这一刻」 card, the software lanes, and the playhead and 此刻 over
  * all of it. The ruler and the band stay pinned while a long software list scrolls under them.
  *
- * Above the lanes the track is the slider: a click moves the playhead there, a drag pans the 视窗, the wheel zooms
- * around the instant under the pointer, a double-click shows the whole day; ← / → move the playhead 1 minute
- * (Shift: 10), + / − halve and double the 视窗 around it. The lanes take their own pointer.
+ * The whole track is the slider: a drag pans the 视窗 (in the lanes' plot too), the wheel zooms around the instant
+ * under the pointer over the plot (the label column, the lanes' keys and the space under the rows leave it to the
+ * page), a double-click above the lanes shows the whole day (and gives back the spotlight its first click changed),
+ * a click on a pill toggles the spotlight on its software; with 这一刻 on, ← / → move the line 1 minute (Shift:
+ * 10) and a touch tap puts it there; off, they pan the 视窗 a tenth of it (Shift: half). + / − halve and double the
+ * 视窗 around the line (off: around where a fresh page's playhead is). A drag is never a click.
  */
 export function TimelineTrack({
   day,
@@ -207,10 +317,10 @@ export function TimelineTrack({
   onViewChange,
   playhead,
   onPlayheadChange,
+  follow = false,
   spotlightKey = null,
   onSpotlight,
-  hoverKey = null,
-  onHoverKey,
+  hover: hoverProp,
   durationFormat = "decimal_hours",
   auto = false,
   onWholeDay,
@@ -267,24 +377,46 @@ export function TimelineTrack({
           : modPitch(timeToX(tw.anchor, view, width) + tw.off - timeToX(layout.anchor, view, width));
   const twillStyle = useMemo(() => ({ "--tl-d": `${twillShift.toFixed(2)}px` }) as CSSProperties, [twillShift.toFixed(2)]);
 
-  // ---- the playhead and 此刻
-  const atNow = day.isToday && Math.abs(playhead - now) < 1000;
-  const playX = px(playhead);
+  // ---- the line (这一刻 on) and 此刻. The line's instant lives here: the pointer moves it frame by frame, written
+  // straight to the DOM (`paint`); every render draws it from the same place, so the two always agree. The page
+  // hears of it when the pointer leaves the plot (`commitLine`), and a playhead the page sets is taken up here.
+  const running = useMemo(() => runningSteps(day), [day]);
+  const lineState = useRef({ t: playhead, target: playhead, frame: 0, last: 0 });
+  /** The last instant the page and the track agreed on, and the last playhead the page gave. */
+  const told = useRef(playhead);
+  const given = useRef(playhead);
+  if (playhead !== given.current) {
+    given.current = playhead;
+    told.current = playhead;
+    lineState.current.t = lineState.current.target = playhead;
+  }
+  /** Where the pointer is over the track, in the plot's px, and whether it is over the plot (not the label column). */
+  const pointer = useRef({ x: 0, over: false });
+  const wasFollow = useRef(follow);
+  if (follow !== wasFollow.current) {
+    wasFollow.current = follow;
+    // Turned on over the plot (from the keyboard): the line comes to the pointer; else it stays where it was.
+    if (follow && pointer.current.over && width > 0) {
+      const t = Math.min(Math.max(xToTime(pointer.current.x, view, width), day.dayStart), now);
+      lineState.current.t = lineState.current.target = t;
+    }
+  }
+  const lineOn = follow;
+  const lineT = lineState.current.t;
+  const look = lineLook(day, view, width, now, running, lineT);
+  const showPlay = lineOn && look.shown;
+  const atNow = lineOn && look.atNow;
   const nowX = px(now);
-  const showPlay = width > 0 && playhead >= view.start && playhead <= view.end;
-  const showNow = width > 0 && day.isToday && now >= view.start && now <= view.end && !atNow;
-  const playLabel = isExact(view) ? formatReadoutClock(day, playhead) : clockLabel(day, playhead);
-  const pillHalf = (playLabel.length * 6.8 + 18 + (atNow ? 14 : 0)) / 2;
-  const nowLabel = showNow && (!showPlay || Math.abs(nowX - playX) > pillHalf + 40);
-  // At an end of the plot the playhead's pill stays inside the groove's width; its line goes on to the instant.
-  const pillShift = Math.max(0, pillHalf - 6 - playX) - Math.max(0, playX + pillHalf - (width + 6));
+  const nowIn = width > 0 && day.isToday && now >= view.start && now <= view.end;
+  // 此刻's label gives way to the line's pill; at 此刻 the line's pill says it (its lamp lit).
+  const nowLabel = nowIn && !atNow && (!showPlay || Math.abs(nowX - look.x) > look.half + 40);
   const edges = useMemo(() => (auto ? autoFit(day) : null), [auto, day]);
 
   // ---- ruler (laid out once per layout; the labels under the playhead's pill and 此刻's give way, see below)
   const laidX = useCallback((time: number) => ((time - layout.view.start) / laidSpan) * width, [layout, laidSpan, width]);
   const plan = tickPlan(laidSpan);
   const ticks = useMemo(() => (width > 0 ? ticksIn(day, layout.range.start, layout.range.end, plan) : []), [layout, width, plan.major, plan.minor, day]);
-  const laidPlayX = laidX(playhead);
+  const laidPlayX = laidX(lineT);
   const laidNowX = laidX(now);
   const afterChip = edges?.after ? 96 : 0;
   const ruler = useMemo(
@@ -303,20 +435,13 @@ export function TimelineTrack({
       }),
     [ticks, laidX, day, width, afterChip],
   );
-  // The labels the playhead's pill or 此刻's label would cover step aside: an attribute on the laid-out labels (and
-  // their bright copies in the hover's lens), so the ruler is not built again as the playhead or a zoom moves.
+  // The labels under the line's pill or 此刻 step aside (`yieldLabels`); `paint` does the same between renders.
+  const nowShown = nowIn && !atNow;
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    for (const label of root.querySelectorAll<HTMLElement>(".tl-tick em[data-x]")) {
-      const x = Number(label.dataset.x);
-      const covered =
-        (showPlay && Math.abs(x - (laidPlayX + pillShift)) < pillHalf + 18) ||
-        (nowLabel && Math.abs(x - laidNowX) < 64) ||
-        (showNow && !nowLabel && Math.abs(x - laidNowX) < 24);
-      label.toggleAttribute("data-yield", covered);
-    }
-  }, [ruler, showPlay, showNow, nowLabel, laidPlayX, laidNowX, pillShift, pillHalf]);
+    yieldLabels(root, showPlay ? { x: laidPlayX, shift: look.shift, half: look.half } : null, nowShown ? { x: laidNowX, label: nowLabel } : null);
+  }, [ruler, showPlay, nowShown, nowLabel, laidPlayX, laidNowX, look.shift, look.half]);
   const grid = useMemo(
     () => ticks.filter((tick) => tick.major).map((tick) => <i key={tick.time} className="tl-gridline" style={{ left: laidX(tick.time) }} />),
     [ticks, laidX],
@@ -474,22 +599,28 @@ export function TimelineTrack({
     return out;
   }, [day, layout, width, marks, exact, laidX, now]);
 
-  // The spotlight dims every pill but its software's; without one, the software hovered anywhere on the page quiets
-  // the rest. Written onto the laid-out pills, so a hover is a few class changes, not the band built again.
+  // The spotlight dims every pill but its software's (written onto the laid-out pills, so the band is not built again).
   useLayoutEffect(() => {
     const host = fxRefs.band.current;
     if (!host) return;
     for (const node of host.querySelectorAll<HTMLElement>("[data-mark]")) {
       const key = node.dataset.key || null;
       node.classList.toggle("is-dim", spot !== null && key !== spot);
-      node.classList.toggle("is-quiet", spot === null && hoverKey !== null && key !== hoverKey);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [band, spot, hoverKey]);
+  }, [band, spot]);
+  // The software hovered anywhere on the page (the track or the ledger) gets a frame on its pills, and nothing else
+  // changes: straight to the DOM by data-key, no render; written again when the band is laid out anew.
+  const [ownHover] = useState(createHoverStore);
+  const hover = hoverProp ?? ownHover;
+  useLayoutEffect(() => {
+    frameKeys(fxRefs.band.current, "[data-mark]", hover.get().key);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [band, hover]);
+  useEffect(() => hover.subscribe((next) => frameKeys(fxRefs.band.current, "[data-mark]", next.key)), [hover]);
 
   // ---- 运行: how many software ran, as the steps the record holds; from nothing to the day's most, so the height
-  // means the same at every zoom.
-  const running = useMemo(() => runningSteps(day), [day]);
+  // means the same at every zoom (`running`, above).
   const runPaths = useMemo(() => {
     const paths: { area: string; line: string }[] = [];
     if (width <= 0 || running.max <= 0) return paths;
@@ -520,16 +651,18 @@ export function TimelineTrack({
     close();
     return paths;
   }, [running, width, layout, laidX, now]);
-  const runStep = showPlay ? running.steps.find((step) => step.start <= playhead && playhead < step.end) : undefined;
-  const runY = runStep ? RUN_H - 1 - (runStep.count / running.max) * (RUN_H - 5) : Number.NaN;
   const gradientId = useId();
 
-  // ---- 这一刻: a card in a row of its own. The software with the 专注 sits under the playhead; at an end of the
-  // plot the card stops and only its notch goes on to the playhead.
-  const dockState = useMemo(() => dockAt(day, playhead), [day, playhead]);
+  // ---- 这一刻: a card in a row of its own (这一刻 on). The software with the 专注 sits under the line; at an end of
+  // the plot the card stops and only its notch goes on to the line. Rendered again only when what it says changes.
+  const dockState = dockAt(day, lineT);
+  const dockLook = dockLookOf(dockState);
+  const shownLook = useRef(dockLook);
+  shownLook.current = dockLook;
   const dockRef = useRef<HTMLDivElement>(null);
-  const [dockBox, setDockBox] = useState({ width: 0, icons: 0, focus: false });
-  const dockLook = `${dockState.status}|${dockState.items.map((item) => `${item.key}:${item.tier}`).join(",")}|${dockState.overflow}|${dockState.line1}|${dockState.line2}`;
+  const [dockBox, setDockBox] = useState<DockBox>({ width: 0, icons: 0, focus: false });
+  const dockBoxRef = useRef(dockBox);
+  dockBoxRef.current = dockBox;
   useLayoutEffect(() => {
     const node = dockRef.current;
     if (!node) return;
@@ -539,22 +672,12 @@ export function TimelineTrack({
       focus: node.querySelector(".tl-dock-item.is-focus") !== null,
     };
     setDockBox((box) => (box.width === next.width && box.icons === next.icons && box.focus === next.focus ? box : next));
-    // Measured when what the card says changes, never per frame of a drag.
-  }, [dockLook, width, short]);
-  // The card is 12px + icons + 10px + the 40px focus tile + text.
-  const dockAnchor = dockBox.focus ? 12 + (dockBox.icons > 0 ? dockBox.icons + 10 : 0) + 20 : dockBox.width / 2;
-  const dockLeft = Math.min(Math.max(playX - dockAnchor, -6), Math.max(-6, width + 6 - dockBox.width));
-  const notchX = Math.min(Math.max(playX - dockLeft, 18), Math.max(18, dockBox.width - 18));
+    // Measured when what the card says changes, never per frame of a drag or of the pointer.
+  }, [dockLook, width, short, lineOn]);
+  const dock = dockPlace(look.x, dockBox, width);
   const measured = width > 0 && dockBox.width > 0;
-  // The playhead and the card slide to where they belong, but not into place on the first frame.
-  const [live, setLive] = useState(false);
-  useEffect(() => {
-    if (!measured || live || typeof requestAnimationFrame !== "function") return;
-    const frame = requestAnimationFrame(() => setLive(true));
-    return () => cancelAnimationFrame(frame);
-  }, [measured, live]);
 
-  const valueText = `${formatReadoutClock(day, playhead)}，${dockState.status === "focus" ? `专注 ${dockState.line1}` : dockState.line1}`;
+  const value = valueOf(day, view, lineOn ? lineT : null);
 
   // ---- a new 视窗 settles in (not one moved by a drag or the wheel, and not the first, which comes with the page)
   const laidBefore = useRef<Layout | null>(null);
@@ -597,19 +720,13 @@ export function TimelineTrack({
 
   // ---- input. The handlers act on the latest props, moved ahead by their own changes, so two wheel ticks before
   // the page renders again both count.
-  const latest = useRef({ day, view, playhead, width, now, onViewChange, onPlayheadChange, onWholeDay });
-  latest.current = { day, view, playhead, width, now, onViewChange, onPlayheadChange, onWholeDay };
+  const latest = useRef({ day, view, width, now, running, lineOn, marks, pan, zoom, spot, onViewChange, onPlayheadChange, onWholeDay, onSpotlight });
+  latest.current = { day, view, width, now, running, lineOn, marks, pan, zoom, spot, onViewChange, onPlayheadChange, onWholeDay, onSpotlight };
 
   const changeView = (next: Viewport) => {
     latest.current.view = next;
     latest.current.onViewChange(next);
   };
-  const seek = useCallback((time: number) => {
-    const { day: current, now: last, onPlayheadChange: tell } = latest.current;
-    const t = Math.min(Math.max(time, current.dayStart), last);
-    latest.current.playhead = t;
-    tell(t);
-  }, []);
   const wholeDay = () => {
     const { onWholeDay: whole, day: current } = latest.current;
     if (whole) whole();
@@ -643,14 +760,151 @@ export function TimelineTrack({
     return box;
   };
 
+  // ---- the line, frame by frame
+  const headRef = useRef<HTMLDivElement>(null);
+  const headPillRef = useRef<HTMLElement>(null);
+  const headTextRef = useRef<HTMLSpanElement>(null);
+  const dotRef = useRef<HTMLElement>(null);
+  const notchRef = useRef<HTMLSpanElement>(null);
+  const nowRef = useRef<HTMLDivElement>(null);
+  /**
+   * Writes the line at its instant, and everything that rides it, straight to the DOM: what a render would draw
+   * there (`lineLook`, `dockPlace`, `valueOf`). The card is rendered again only when what it says changes.
+   */
+  const paint = () => {
+    const root = rootRef.current;
+    const { day: current, view: base, width: plot, now: last, running: steps, lineOn: on } = latest.current;
+    if (!root || !on) return;
+    const t = lineState.current.t;
+    const at = lineLook(current, base, plot, last, steps, t);
+    const head = headRef.current;
+    if (head) {
+      head.style.transform = `translate3d(${at.x}px, 0, 0)`;
+      head.style.visibility = at.shown ? "" : "hidden";
+      head.classList.toggle("is-now", at.atNow);
+    }
+    if (headPillRef.current) headPillRef.current.style.transform = `translateX(calc(-50% + ${at.shift.toFixed(1)}px))`;
+    const text = headTextRef.current?.firstChild;
+    if (text && text.nodeValue !== at.label) text.nodeValue = at.label;
+    const dot = dotRef.current;
+    if (dot) {
+      dot.style.transform = `translate3d(${at.x}px, ${Number.isFinite(at.runY) ? at.runY : 0}px, 0)`;
+      dot.style.opacity = Number.isFinite(at.runY) ? "" : "0";
+    }
+    const place = dockPlace(at.x, dockBoxRef.current, plot);
+    if (dockRef.current) dockRef.current.style.transform = `translate3d(${place.left}px, 0, 0)`;
+    if (notchRef.current) {
+      notchRef.current.style.transform = `translate3d(${place.notch}px, 0, 0)`;
+      notchRef.current.style.opacity = at.shown ? "" : "0";
+    }
+    const nowX = timeToX(last, base, plot);
+    const nowIn = current.isToday && last >= base.start && last <= base.end;
+    const label = nowIn && !at.atNow && (!at.shown || Math.abs(nowX - at.x) > at.half + 40);
+    const marker = nowRef.current;
+    if (marker) {
+      marker.classList.toggle("is-under", at.atNow);
+      marker.classList.toggle("is-near", !label);
+    }
+    const laid = layoutRef.current;
+    if (laid) {
+      const laidAt = (time: number) => ((time - laid.view.start) / (laid.view.end - laid.view.start)) * plot;
+      yieldLabels(root, at.shown ? { x: laidAt(t), shift: at.shift, half: at.half } : null, nowIn && !at.atNow ? { x: laidAt(last), label } : null);
+    }
+    const scrub = scrubRef.current;
+    if (scrub) {
+      const reading = valueOf(current, base, t);
+      scrub.setAttribute("aria-valuenow", String(reading.now));
+      scrub.setAttribute("aria-valuetext", reading.text);
+    }
+    if (dockLookOf(dockAt(current, t)) !== shownLook.current) showCard();
+  };
+  /**
+   * The card says something else: it is rendered again at once, then at most every CARD_MS while the pointer keeps
+   * moving it on (on a busy day nearly every frame of a sweep would render the track again; its place still follows
+   * every frame), and once more when the pointer stops.
+   */
+  const cardTimer = useRef(0);
+  const cardShownAt = useRef(-Infinity);
+  const showCard = () => {
+    if (cardTimer.current !== 0) return;
+    const wait = CARD_MS - (performance.now() - cardShownAt.current);
+    const show = () => {
+      cardTimer.current = 0;
+      cardShownAt.current = performance.now();
+      rerender();
+    };
+    if (wait <= 0) show();
+    else cardTimer.current = window.setTimeout(show, wait);
+  };
+  /** The line goes to `time` (kept inside [00:00, 此刻]): at once, or gliding there frame by frame. */
+  const aimLine = (time: number, snap: boolean) => {
+    const { day: current, now: last } = latest.current;
+    const state = lineState.current;
+    state.target = Math.min(Math.max(time, current.dayStart), last);
+    if (snap || motionReduced() || typeof requestAnimationFrame !== "function") {
+      if (state.frame !== 0) cancelAnimationFrame(state.frame);
+      state.frame = 0;
+      state.t = state.target;
+      paint();
+      return;
+    }
+    if (state.frame !== 0) return;
+    // Timed from the first frame's own clock (a frame's time may run behind performance.now()).
+    state.last = -1;
+    const step = (at: number) => {
+      const dt = state.last < 0 ? 16 : Math.min(64, Math.max(0, at - state.last));
+      state.last = at;
+      const { view: base, width: plot } = latest.current;
+      state.t += (state.target - state.t) * (1 - Math.exp(-dt / (LINE_FOLLOW_MS * motionScale())));
+      if (plot <= 0 || (Math.abs(state.target - state.t) / (base.end - base.start)) * plot < 0.2) state.t = state.target;
+      paint();
+      state.frame = state.t === state.target ? 0 : requestAnimationFrame(step);
+    };
+    state.frame = requestAnimationFrame(step);
+  };
+  /** The page hears where the line stands. */
+  const commitLine = () => {
+    const t = lineState.current.target;
+    if (t === told.current) return;
+    told.current = t;
+    latest.current.onPlayheadChange(t);
+  };
+
+  // Turned off: the page keeps where the line stood, and a glide under way stops.
+  useEffect(() => {
+    if (follow) return;
+    const state = lineState.current;
+    if (state.frame !== 0) cancelAnimationFrame(state.frame);
+    state.frame = 0;
+    state.t = state.target;
+    commitLine();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [follow]);
+
+  /**
+   * The band's box for one pointer event: TrackHover and the line read the same one (and, during a gesture, the
+   * one read at its start).
+   */
+  const eventBox = useRef<{ event: Event | null; box: DOMRect | null }>({ event: null, box: null });
+  const measure = useCallback((event: PointerEvent) => {
+    const known = eventBox.current;
+    if (known.event !== event) eventBox.current = { event, box: bandBox() };
+    return eventBox.current.box;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    // A native listener: React's wheel listener is passive and cannot stop the page from scrolling. Over the lanes
-    // (dozens of rows when opened) the page scrolls.
+    // A native listener: React's wheel listener is passive and cannot stop the page from scrolling. The wheel zooms
+    // over the plot of the rows above the lanes and of the lanes' rows; over the label column, the lanes' keys and
+    // the space under the rows the page scrolls (a long open list must still scroll with the wheel).
     const onWheel = (event: WheelEvent) => {
       const { width: plot, view: base, day: current } = latest.current;
-      if (plot <= 0 || (event.target instanceof Element && event.target.closest(".tl-track-lanes"))) return;
+      if (plot <= 0) return;
+      const target = event.target instanceof Element ? event.target : null;
+      if (!target || target === root) return;
+      if (target.closest(".tl-track-lanes") && !target.closest(".tl-lanes-row")) return;
       const box = bandBox();
       if (!box) return;
       const x = event.clientX - box.left;
@@ -674,22 +928,62 @@ export function TimelineTrack({
     };
     const onScroll = () => {
       gestureBox.current = null;
+      eventBox.current = { event: null, box: null };
+    };
+    // 这一刻 on: the line follows the pointer over the plot, no click needed; not while the button is held (a drag
+    // pans and the line keeps its instant); it stays where it was when the pointer leaves the plot.
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerType === "touch") return;
+      const plot = latest.current.width;
+      const box = plot > 0 ? measure(event) : null;
+      if (!box) return;
+      const x = event.clientX - box.left;
+      const over = x >= 0 && x <= plot;
+      const was = pointer.current.over;
+      pointer.current = { x, over };
+      if (!latest.current.lineOn) return;
+      if (!over) {
+        if (was) commitLine();
+        return;
+      }
+      if (drag.current) return;
+      aimLine(xToTime(x, latest.current.view, plot), !was);
+    };
+    const onLeave = () => {
+      const was = pointer.current.over;
+      pointer.current = { ...pointer.current, over: false };
+      if (was && latest.current.lineOn) commitLine();
     };
     root.addEventListener("wheel", onWheel, { passive: false });
+    root.addEventListener("pointermove", onMove);
+    root.addEventListener("pointerleave", onLeave);
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       root.removeEventListener("wheel", onWheel);
+      root.removeEventListener("pointermove", onMove);
+      root.removeEventListener("pointerleave", onLeave);
       document.removeEventListener("scroll", onScroll, { capture: true });
       window.clearTimeout(wheelTimer.current);
+      window.clearTimeout(draggedTimer.current);
+      window.clearTimeout(cardTimer.current);
+      if (lineState.current.frame !== 0) cancelAnimationFrame(lineState.current.frame);
+      lineState.current.frame = 0;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const drag = useRef<{ x: number; view: Viewport; moved: boolean } | null>(null);
-  const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+  // ---- a drag pans (above the lanes and in the lanes' plot); a click on a pill spotlights its software
+  const drag = useRef<{ x: number; view: Viewport; moved: boolean; origin: Element } | null>(null);
+  /** A drag just ended in a real pointerup: the click that follows it is not a click on what lies under it. */
+  const dragged = useRef(false);
+  const draggedTimer = useRef(0);
+  /** The spotlight before the first click of what may become a double-click (which gives it back). */
+  const spotBefore = useRef<string | null>(null);
+  const press = (event: ReactPointerEvent<HTMLDivElement>, capture: boolean) => {
     if (event.button !== 0 || latest.current.width <= 0) return;
-    drag.current = { x: event.clientX, view: latest.current.view, moved: false };
+    drag.current = { x: event.clientX, view: latest.current.view, moved: false, origin: event.currentTarget };
     scrubRef.current?.focus({ preventScroll: true });
+    if (!capture) return;
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
@@ -706,50 +1000,133 @@ export function TimelineTrack({
     }
     const dx = event.clientX - held.x;
     if (!held.moved && Math.abs(dx) < DRAG_THRESHOLD_PX) return;
+    if (!held.moved) {
+      // The lanes' rows hold buttons: they are captured only once it is a drag, so a click still reaches them.
+      try {
+        if (!event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // See press.
+      }
+    }
     held.moved = true;
     if (gesture.current === "wheel") settleTwill();
     gesture.current = "drag";
     const { width: plot, day: current } = latest.current;
     changeView(panBy(held.view, (-dx / plot) * (held.view.end - held.view.start), current));
   };
-  const endDrag = (event: ReactPointerEvent<HTMLDivElement>, click: boolean) => {
+  /** `up`: a real pointerup (not a cancel, nor a button that came up out of sight). */
+  const endDrag = (event: ReactPointerEvent<HTMLDivElement>, up: boolean) => {
     const held = drag.current;
     drag.current = null;
     try {
       if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     } catch {
-      // See onPointerDown.
+      // See press.
     }
     if (!held) return;
     if (held.moved) {
+      if (up) swallowNextClick();
       endGesture();
       return;
     }
-    if (!click) return;
-    // A click: the playhead slides there.
+    // A touch tap with 这一刻 on puts the line there (a touch has no pointer for the line to follow), instead of a
+    // click; it must start and end on the same part of the track.
+    if (!up || event.pointerType !== "touch" || !latest.current.lineOn || held.origin !== event.currentTarget) return;
+    const box = bandBox();
+    const { width: plot, view: base } = latest.current;
+    const x = box ? event.clientX - box.left : -1;
+    if (x < 0 || x > plot) return;
+    aimLine(xToTime(x, base, plot), true);
+    commitLine();
+    swallowNextClick();
+  };
+  /** The click a real pointerup is about to fire is eaten; anything later (a new press) is not. */
+  const swallowNextClick = () => {
+    dragged.current = true;
+    window.clearTimeout(draggedTimer.current);
+    draggedTimer.current = window.setTimeout(() => {
+      dragged.current = false;
+    }, 0);
+  };
+  /** The software of the pill under a click (a press and a release on the same part of the track, over the band). */
+  const pillUnder = (clientX: number, clientY: number): string | null => {
     const box = bandRef.current?.getBoundingClientRect();
-    const { width: plot, view: current } = latest.current;
-    if (!box || plot <= 0) return;
-    seek(xToTime(Math.min(Math.max(event.clientX - box.left, 0), plot), current, plot));
+    const { width: plot, marks: laid, pan: moved, zoom: scaled } = latest.current;
+    if (!box || plot <= 0 || clientY < box.top || clientY > box.bottom) return null;
+    const index = markAt(laid, (clientX - box.left - moved) / scaled);
+    return index >= 0 ? softwareKey(laid[index].id) : null;
+  };
+  const onHitClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    const key = pillUnder(event.clientX, event.clientY);
+    if (key === null) return;
+    // A click on a software: the page's click-away leaves the spotlight to it (softwareClick.ts).
+    markSoftwareClick(event.nativeEvent);
+    // The second click of a double-click is the double-click's (the whole day), not a toggle.
+    if (event.detail > 1) return;
+    spotBefore.current = latest.current.spot;
+    latest.current.onSpotlight?.(key);
+  };
+  const onHitDoubleClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    // The first click toggled the spotlight on the pill: the double-click gives back what there was before it.
+    if (pillUnder(event.clientX, event.clientY) !== null) {
+      const before = spotBefore.current;
+      const now = latest.current.spot;
+      if (now !== before) latest.current.onSpotlight?.(before ?? (now as string));
+    }
+    wholeDay();
   };
   const hit = {
-    onPointerDown,
+    onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => press(event, true),
     onPointerMove,
     onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => endDrag(event, true),
     onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => endDrag(event, false),
-    onDoubleClick: wholeDay,
+    onClick: onHitClick,
+    onDoubleClick: onHitDoubleClick,
+  };
+  // In the lanes a drag starts only in the plot of a row: the label column and the keys under the rows are buttons.
+  const lanesHit = {
+    onPointerDown: (event: ReactPointerEvent<HTMLDivElement>) => {
+      const box = bandBox();
+      if (!box || event.clientX < box.left || !(event.target as Element).closest(".tl-lanes-row")) return;
+      press(event, false);
+    },
+    onPointerMove,
+    onPointerUp: (event: ReactPointerEvent<HTMLDivElement>) => endDrag(event, true),
+    onPointerCancel: (event: ReactPointerEvent<HTMLDivElement>) => endDrag(event, false),
+  };
+  const swallowDragClick = (event: ReactMouseEvent<HTMLDivElement>) => {
+    if (!dragged.current) return;
+    dragged.current = false;
+    event.stopPropagation();
+    event.preventDefault();
+  };
+  // A new press is never the end of an old drag.
+  const freshPress = () => {
+    dragged.current = false;
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // Ctrl / Alt / Meta combinations are the page's (Ctrl+← / → change the date).
     if (event.ctrlKey || event.altKey || event.metaKey) return;
-    const { day: current, view: base, playhead: head } = latest.current;
+    const { day: current, view: base, lineOn: on } = latest.current;
+    const length = base.end - base.start;
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
       event.preventDefault();
-      const before = latest.current.playhead;
-      seek(head + (event.shiftKey ? 10 : 1) * MINUTE * (event.key === "ArrowLeft" ? -1 : 1));
-      const t = latest.current.playhead;
+      const sign = event.key === "ArrowLeft" ? -1 : 1;
+      if (!on) {
+        // No line: the arrows pan the 视窗, a tenth of it (Shift: half), without the swap.
+        const next = panBy(base, sign * length * (event.shiftKey ? 0.5 : 0.1), current);
+        if (sameView(next, base)) return;
+        quiet.current = next;
+        changeView(next);
+        return;
+      }
+      // The line jumps a minute (Shift: 10) and the page hears of it at once.
+      const before = lineState.current.target;
+      aimLine(before + (event.shiftKey ? 10 : 1) * MINUTE * sign, true);
+      const t = lineState.current.target;
       if (t === before) return;
+      commitLine();
       // Keep it in sight with the least pan, without the swap.
       const next = t < base.start ? panBy(base, t - base.start, current) : t > base.end ? panBy(base, t - base.end, current) : null;
       if (next) {
@@ -762,26 +1139,32 @@ export function TimelineTrack({
     const zoomOut = event.key === "-" || event.key === "_" || event.code === "NumpadSubtract";
     if (!zoomIn && !zoomOut) return;
     event.preventDefault();
-    const length = base.end - base.start;
-    changeView(centeredView(head, zoomIn ? length / 2 : length * 2, current));
+    // Around the line; with 这一刻 off around where a fresh page's playhead is (the zoom keys' centre, TimelinePage).
+    const around = on ? lineState.current.target : initialPlayhead(current);
+    changeView(centeredView(around, zoomIn ? length / 2 : length * 2, current));
   };
+
+  // The classes `paint` writes (the line's is-now, 此刻's is-under / is-near) are React's too, and React writes a
+  // className only when its own string changes: after every render the painter writes them again.
+  useLayoutEffect(() => {
+    if (lineOn) paint();
+  });
 
   const range = (stretch: Interval) => `${clockLabel(day, stretch.start)}–${clockLabel(day, stretch.end)}`;
   // Stable for the lanes, which may skip rendering rows that did not change.
-  const onHoverKeyRef = useRef(onHoverKey);
-  onHoverKeyRef.current = onHoverKey;
   const onSpotlightRef = useRef(onSpotlight);
   onSpotlightRef.current = onSpotlight;
-  const onHover = useCallback((key: string | null) => onHoverKeyRef.current?.(key), []);
   const onSpot = useCallback((key: string) => onSpotlightRef.current?.(key), []);
-
 
   return (
     <div
       ref={rootRef}
-      className={`tl-track${exact ? " is-exact" : ""}${live ? " is-live" : ""}`}
+      className={`tl-track${exact ? " is-exact" : ""}`}
       data-gesture={gesture.current ?? undefined}
+      data-follow={lineOn ? "" : undefined}
       style={{ "--tl-gutter": `${GUTTER}px` } as CSSProperties}
+      onClickCapture={swallowDragClick}
+      onPointerDownCapture={freshPress}
     >
       <div className="tl-track-underlay" aria-hidden="true">
         <div className="tl-track-clip">
@@ -803,8 +1186,8 @@ export function TimelineTrack({
           aria-label="全天轨迹"
           aria-valuemin={0}
           aria-valuemax={Math.round((day.dayEnd - day.dayStart) / 1000)}
-          aria-valuenow={Math.round((playhead - day.dayStart) / 1000)}
-          aria-valuetext={valueText}
+          aria-valuenow={value.now}
+          aria-valuetext={value.text}
           onKeyDown={onKeyDown}
         >
           <div className="tl-track-row tl-track-ruler-row">
@@ -877,55 +1260,57 @@ export function TimelineTrack({
               </div>
             </div>
           )}
-          {Number.isFinite(runY) ? <i className="tl-run-dot" style={{ transform: `translate3d(${playX}px, ${runY}px, 0)` }} /> : null}
+          {lineOn ? (
+            <i
+              ref={dotRef}
+              className="tl-run-dot"
+              style={{ transform: `translate3d(${look.x}px, ${Number.isFinite(look.runY) ? look.runY : 0}px, 0)`, opacity: Number.isFinite(look.runY) ? undefined : 0 }}
+            />
+          ) : null}
         </div>
       </div>
 
-      <div className="tl-track-row tl-track-dock-row">
-        <span className="tl-track-rowlabel">这一刻</span>
-        <div className="tl-track-plot">
-          <div
-            className="tl-track-dock"
-            ref={dockRef}
-            style={{ transform: `translate3d(${dockLeft}px, 0, 0)`, visibility: measured ? "visible" : "hidden" }}
-          >
-            {showPlay ? (
-              <span className="tl-track-notch" style={{ transform: `translate3d(${notchX}px, 0, 0)` }}>
+      {lineOn ? (
+        <div className="tl-track-row tl-track-dock-row">
+          <span className="tl-track-rowlabel">这一刻</span>
+          <div className="tl-track-plot">
+            <div
+              className="tl-track-dock"
+              ref={dockRef}
+              style={{ transform: `translate3d(${dock.left}px, 0, 0)`, visibility: measured ? "visible" : "hidden" }}
+            >
+              <span ref={notchRef} className="tl-track-notch" style={{ transform: `translate3d(${dock.notch}px, 0, 0)`, opacity: showPlay ? undefined : 0 }}>
                 <i />
               </span>
-            ) : null}
-            <TimelineDock day={day} t={playhead} spotlightKey={spot} />
+              <TimelineDock day={day} t={lineT} spotlightKey={spot} />
+            </div>
           </div>
         </div>
-      </div>
+      ) : null}
 
-      <div className="tl-track-lanes">
+      <div className="tl-track-lanes" {...lanesHit}>
         <TimelineLanes
           day={day}
           view={view}
           scale={px}
           plotLeft={GUTTER}
           width={width}
-          t={playhead}
+          t={lineOn ? playhead : null}
           spot={spot}
-          hoverKey={hoverKey}
-          onHover={onHover}
+          hover={hover}
           onSpot={onSpot}
-          onSeek={seek}
           count={short ? 4 : 5}
           durationFormat={durationFormat}
         />
       </div>
 
       <div className="tl-track-overlay" aria-hidden="true">
-        {showNow && (
-          <div className="tl-track-now" style={{ left: nowX }}>
+        {nowIn && (
+          <div ref={nowRef} className={`tl-track-now${atNow ? " is-under" : ""}${nowLabel ? "" : " is-near"}`} style={{ left: nowX }}>
             <span className="lamp is-lit" />
-            {nowLabel ? (
-              <em>
-                此刻 <span className="num">{formatClock(now, false)}</span>
-              </em>
-            ) : null}
+            <em>
+              此刻 <span className="num">{formatClock(now, false)}</span>
+            </em>
           </div>
         )}
         {width > 0 && (
@@ -939,20 +1324,23 @@ export function TimelineTrack({
             zoom={zoom}
             rootRef={rootRef}
             bandRef={bandRef}
-            playX={showPlay ? playX : null}
-            playHalf={pillHalf}
-            hoverKey={hoverKey}
-            onHoverKey={onHover}
+            cross={!lineOn}
+            hover={hover}
+            measure={measure}
             ruler={ruler}
             panStyle={panStyle}
             moving={gesture.current !== null}
           />
         )}
-        {showPlay && (
-          <div className={`tl-track-playhead${atNow ? " is-now" : ""}`} style={{ transform: `translate3d(${playX}px, 0, 0)` }}>
-            <em className="num" style={{ transform: `translateX(calc(-50% + ${pillShift.toFixed(1)}px))` }}>
-              {atNow ? <span className="lamp is-lit" /> : null}
-              {playLabel}
+        {lineOn && (
+          <div
+            ref={headRef}
+            className={`tl-track-playhead${atNow ? " is-now" : ""}`}
+            style={{ transform: `translate3d(${look.x}px, 0, 0)`, visibility: look.shown ? undefined : "hidden" }}
+          >
+            <em ref={headPillRef} className="num" style={{ transform: `translateX(calc(-50% + ${look.shift.toFixed(1)}px))` }}>
+              <span className="lamp is-lit" />
+              <span ref={headTextRef}>{look.label}</span>
             </em>
             <i className="tl-track-playhead-a" />
             <i className="tl-track-playhead-b" />
@@ -960,7 +1348,7 @@ export function TimelineTrack({
         )}
       </div>
 
-      {/* Everything above the lanes: a click seeks, a drag pans, the wheel zooms. */}
+      {/* Everything above the lanes: a drag pans, the wheel zooms, a click on a pill spotlights its software. */}
       <div className="tl-track-hit" {...hit} />
     </div>
   );

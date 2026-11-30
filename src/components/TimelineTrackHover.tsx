@@ -1,10 +1,12 @@
-// What the pointer does over the 全天轨迹 track: a crosshair with a time chip that follows it smoothly, the ruler
-// brightening around it, the 专注 pill under it lifting, and a small card above it with that stretch's own range and
-// length. Everything that moves per frame is written straight to the DOM (refs + rAF); React renders the card
-// again only when the pointer moves on to another pill.
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+// What the pointer does over the 全天轨迹 track: a crosshair with a time chip that follows it smoothly and the ruler
+// brightening around it (while 这一刻 is off; on, the track's own line follows the pointer instead), the 专注 pill
+// under it lifting, and a small card above it with that stretch's own range and length. The page hears at once which
+// software the pointer is on (its selection frame). Everything that moves per frame is written straight to the DOM
+// (refs + rAF); React renders the card again only when the pointer moves on to another pill.
+import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { motionReduced, motionScale } from "../motion";
 import { softwareKey } from "../timeline/dayShape";
+import type { HoverStore } from "../timeline/hoverStore";
 import { xToTime, type Viewport } from "../timeline/geometry";
 import { clockLabel, formatReadoutClock, softwareName, type TimelineDay } from "../timeline/model";
 import { TrackIcon, lengthText, tintStyle } from "./TimelineTrackParts";
@@ -37,19 +39,19 @@ export interface TrackHoverProps {
   rootRef: RefObject<HTMLDivElement>;
   /** The band's plot: a pill is hovered only inside its height. */
   bandRef: RefObject<HTMLDivElement>;
-  /** The playhead's x and half its pill's width: the time chip yields to it. Null when out of sight. */
-  playX: number | null;
-  playHalf: number;
-  /** The software hovered anywhere on the page. */
-  hoverKey: string | null;
-  onHoverKey: (key: string | null) => void;
+  /** Draw the crosshair and the bright ruler (这一刻 off). On, the track's line follows the pointer: one line only. */
+  cross: boolean;
+  /** The page's hover (hoverStore.ts): this track tells it the software under the pointer, as a track hover. */
+  hover: HoverStore;
+  /** The band's box for a pointer event, read once per event and shared with the track's own pointer handling. */
+  measure: (event: PointerEvent) => DOMRect | null;
   /** The ruler's ticks once more, shown bright around the pointer. A new value whenever they are laid out again. */
   ruler: ReactNode;
   /** How the laid-out ruler is moved during a drag or the wheel. */
   panStyle: CSSProperties | undefined;
   /**
-   * A drag or the wheel is moving the 视窗: the page's hover stays as it is until it ends (quieting the rest of the
-   * page restyles every pill, lane and ledger row, which would cost frames in the middle of the gesture).
+   * A drag or the wheel is moving the 视窗: the page's hover stays as it is until it ends (the pills under the pointer
+   * change on every frame of a gesture, and each change writes the frame again across the page).
    */
   moving?: boolean;
 }
@@ -58,14 +60,13 @@ export interface TrackHoverProps {
 const LENS = 240;
 /** It shows at most this far past either end of the plot (the groove's own overhang), px. */
 const LENS_BLEED = 6;
-/** The pointer rests this long on a software before the rest of the page quiets down, ms. */
-const DWELL = 240;
 /** The crosshair closes most of its distance to the pointer in about this long, ms. */
 const FOLLOW = 58;
 /** The card sits above the ruler, in the panel head's row: it stops this far before the plot's right end, px. */
 const ROOM_RIGHT = 150;
 
-function markAt(marks: HoverMark[], x: number): number {
+/** The mark under the laid-out x, or -1. */
+export function markAt(marks: HoverMark[], x: number): number {
   for (let index = 0; index < marks.length; index += 1) {
     if (marks[index].x0 <= x && x < marks[index].x1) return index;
     if (marks[index].x0 > x) break;
@@ -73,7 +74,23 @@ function markAt(marks: HoverMark[], x: number): number {
   return -1;
 }
 
-export function TrackHover(props: TrackHoverProps) {
+/**
+ * How far into the plot (px from its left edge) the panel head's left-hand items reach: the title, its 「?」, the
+ * 这一刻 switch and the range. The card above the ruler starts after them, 8px on.
+ */
+function headRoom(root: HTMLElement | null, band: HTMLElement | null): number {
+  const head = root?.closest(".panel")?.querySelector(".panel-head");
+  if (!head || !band) return -Infinity;
+  let right = -Infinity;
+  for (const item of Array.from(head.children)) {
+    if (item.classList.contains("tl-hidden-toggle")) continue;
+    right = Math.max(right, item.getBoundingClientRect().right);
+  }
+  return right - band.getBoundingClientRect().left + 8;
+}
+
+// Memoised: the track renders again as the 这一刻 card changes under a moving pointer; the hover's props stay.
+export const TrackHover = memo(function TrackHover(props: TrackHoverProps) {
   const { day, width, exact, marks, rootRef, bandRef, ruler, panStyle } = props;
   const lineRef = useRef<HTMLDivElement>(null);
   const chipRef = useRef<HTMLElement>(null);
@@ -96,7 +113,8 @@ export function TrackHover(props: TrackHoverProps) {
     mark: -1,
     key: null as string | null,
     told: null as string | null,
-    dwell: 0,
+    /** A button is held (a press that may become a drag): no hover is told until it comes up. */
+    pressed: false,
     text: "",
   });
   const toLaid = (x: number) => (x - live.current.pan) / live.current.zoom;
@@ -116,7 +134,8 @@ export function TrackHover(props: TrackHoverProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ruler]);
   const clearLabels = (x: number | null, reach: number) => {
-    const { pan, zoom } = live.current;
+    const { pan, zoom, cross } = live.current;
+    if (!cross) x = null;
     for (const label of labels.current) {
       const off = x !== null && Math.abs(label.x * zoom + pan - x) < reach;
       if (off === label.off) continue;
@@ -126,7 +145,7 @@ export function TrackHover(props: TrackHoverProps) {
   };
 
   const place = (x: number) => {
-    const { day: current, view, width: plot, exact: close, playX, playHalf } = live.current;
+    const { day: current, view, width: plot, exact: close } = live.current;
     clearLabels(x, close ? 52 : 38);
     const line = lineRef.current;
     if (line) line.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0)`;
@@ -142,8 +161,6 @@ export function TrackHover(props: TrackHoverProps) {
         motion.current.text = text;
         chip.textContent = text;
       }
-      // Beside the playhead its own pill says the time.
-      chip.style.opacity = playX !== null && Math.abs(x - playX) < playHalf + (close ? 34 : 24) ? "0" : "";
     }
   };
 
@@ -169,27 +186,21 @@ export function TrackHover(props: TrackHoverProps) {
   };
 
   /**
-   * The page's hover follows the software under the pointer: another one (or none) clears what this track told
-   * it, and once the pointer rests on one it is told. Never during a drag or the wheel (see `moving`).
+   * The page's hover follows the software under the pointer at once: another one is told, none clears what this
+   * track told it. Never during a drag or the wheel (see `moving`), nor while a button is held.
    */
   const follow = () => {
     const state = motion.current;
     const key = state.key;
-    window.clearTimeout(state.dwell);
-    if (live.current.moving || key === state.told) return;
-    if (state.told !== null) {
-      // Cleared only if the page still hovers it: the lanes or the ledger may have moved on.
-      if (live.current.hoverKey === state.told) live.current.onHoverKey(null);
-      state.told = null;
-    }
-    if (key === null) return;
-    state.dwell = window.setTimeout(() => {
-      state.told = key;
-      live.current.onHoverKey(key);
-    }, DWELL * motionScale());
+    if (live.current.moving || state.pressed || key === state.told) return;
+    const before = state.told;
+    state.told = key;
+    if (key !== null) live.current.hover.set(key, "track");
+    // Cleared only if the page still hovers it: the lanes or the ledger may have moved on.
+    else if (before !== null) live.current.hover.release(before, "track");
   };
 
-  /** The pill under the pointer changes: lift it, show its card and, once the pointer rests, quiet the rest. */
+  /** The pill under the pointer changes: lift it, show its card and tell the page which software it is. */
   const setMark = (next: number) => {
     const state = motion.current;
     const root = rootRef.current;
@@ -209,20 +220,27 @@ export function TrackHover(props: TrackHoverProps) {
   };
 
   // A drag or the wheel lifts what this track told the page once, at its start (the pill it named is moving away),
-  // and tells nothing new while it lasts (a rest that was under way does not end in it); when the gesture ends the
-  // hover follows the pointer again.
+  // and tells nothing new while it lasts; when the gesture ends the hover follows the pointer again.
   const moving = props.moving === true;
   useEffect(() => {
     const state = motion.current;
     if (moving) {
-      window.clearTimeout(state.dwell);
       if (state.told !== null) {
-        if (live.current.hoverKey === state.told) live.current.onHoverKey(null);
+        live.current.hover.release(state.told, "track");
         state.told = null;
       }
     } else follow();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [moving]);
+
+  // 这一刻 turned on: the crosshair goes, and the labels it had moved aside come back. Off, it is at the pointer.
+  const cross = props.cross;
+  useLayoutEffect(() => {
+    const state = motion.current;
+    if (!cross) clearLabels(null, 0);
+    else if (state.on) aim(state.target, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cross]);
 
   const leave = () => {
     const state = motion.current;
@@ -237,25 +255,22 @@ export function TrackHover(props: TrackHoverProps) {
   useEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    // During a drag or the wheel (data-gesture) the band's box is the one read before: every frame of a gesture
-    // lays the page out anew, and reading the box then would force that layout per pointer move. A scroll drops it.
-    let held: DOMRect | null = null;
-    const onScroll = () => {
-      held = null;
-    };
+    // The band's box comes from the track (`measure`): read once per event, and once per drag or wheel gesture.
     const onMove = (event: PointerEvent) => {
-      const band = bandRef.current;
       const plot = live.current.width;
-      if (!band || plot <= 0 || event.pointerType === "touch") return;
-      const box = held !== null && root.hasAttribute("data-gesture") ? held : band.getBoundingClientRect();
-      held = box;
+      if (plot <= 0 || event.pointerType === "touch") return;
+      const box = live.current.measure(event);
+      if (!box) return;
       const x = event.clientX - box.left;
       if (x < 0 || x > plot) {
         leave();
         return;
       }
       const state = motion.current;
-      aim(x, !state.on);
+      state.pressed = event.buttons !== 0;
+      // 这一刻 on: no crosshair to move, only the pill under the pointer to find.
+      if (live.current.cross) aim(x, !state.on);
+      else state.target = x;
       if (!state.on) {
         state.on = true;
         root.setAttribute("data-hover", "");
@@ -263,16 +278,19 @@ export function TrackHover(props: TrackHoverProps) {
       const inBand = event.clientY >= box.top && event.clientY <= box.bottom;
       setMark(inBand ? markAt(live.current.marks, toLaid(x)) : -1);
     };
+    const onUp = () => {
+      motion.current.pressed = false;
+      follow();
+    };
     root.addEventListener("pointermove", onMove);
+    root.addEventListener("pointerup", onUp);
     root.addEventListener("pointerleave", leave);
-    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       root.removeEventListener("pointermove", onMove);
+      root.removeEventListener("pointerup", onUp);
       root.removeEventListener("pointerleave", leave);
-      document.removeEventListener("scroll", onScroll, { capture: true });
       if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(motion.current.frame);
       motion.current.frame = 0;
-      window.clearTimeout(motion.current.dwell);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -294,16 +312,24 @@ export function TrackHover(props: TrackHoverProps) {
   const centre = mark ? props.pan + ((mark.x0 + mark.x1) / 2) * props.zoom : 0;
   // Measured when the card says something else; a drag only moves it (no layout read per frame).
   const cardWidth = useRef(0);
+  /** How far the panel head's left-hand items reach into the plot (`headRoom`), read with the card's width. */
+  const headLeft = useRef(-6);
   useLayoutEffect(() => {
-    if (cardRef.current && mark) cardWidth.current = cardRef.current.offsetWidth;
+    if (!cardRef.current || !mark) return;
+    cardWidth.current = cardRef.current.offsetWidth;
+    headLeft.current = Math.max(-6, headRoom(rootRef.current, bandRef.current));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mark, shown]);
   useLayoutEffect(() => {
     const card = cardRef.current;
     if (!card || !mark) return;
     const w = cardWidth.current;
-    // Above the ruler it shares the row with the panel's 包含隐藏软件 switch, which keeps the last ROOM_RIGHT px.
-    const most = width + 6 - w - (rootRef.current?.hasAttribute("data-stuck") ? 0 : ROOM_RIGHT);
-    const x = Math.min(Math.max(centre - w / 2, -6), Math.max(-6, most));
+    // Above the ruler it shares the row with the panel head: the title, its 「?」, the 这一刻 switch and the range on
+    // the left, the 包含隐藏软件 switch in the last ROOM_RIGHT px. Pinned, the head is out of sight.
+    const stuck = rootRef.current?.hasAttribute("data-stuck") ?? false;
+    const least = stuck ? -6 : headLeft.current;
+    const most = width + 6 - w - (stuck ? 0 : ROOM_RIGHT);
+    const x = Math.min(Math.max(centre - w / 2, least), Math.max(least, most));
     card.style.setProperty("--tl-ox", `${(centre - x).toFixed(1)}px`);
     if (shown && !wasShown.current) {
       card.style.transition = "none";
@@ -341,21 +367,25 @@ export function TrackHover(props: TrackHoverProps) {
       {/* What belongs to the ruler and the band stays with them when they are pinned. */}
       <div className="tl-pin">
         {/* Clipped to the plot: near its ends the lens would reach out of the page and scroll it sideways. */}
-        <div className="tl-lens-clip">
-          <div className="tl-lens" ref={lensRef}>
-            <div ref={lensInRef} style={{ width }}>
-              <div className="tl-track-pan" style={panStyle}>
-                {ruler}
+        {cross ? (
+          <div className="tl-lens-clip">
+            <div className="tl-lens" ref={lensRef}>
+              <div ref={lensInRef} style={{ width }}>
+                <div className="tl-track-pan" style={panStyle}>
+                  {ruler}
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        ) : null}
         {card}
       </div>
-      <div className="tl-cross" ref={lineRef}>
-        <em className="num" ref={chipRef} />
-        <i />
-      </div>
+      {cross ? (
+        <div className="tl-cross" ref={lineRef}>
+          <em className="num" ref={chipRef} />
+          <i />
+        </div>
+      ) : null}
     </>
   );
-}
+});

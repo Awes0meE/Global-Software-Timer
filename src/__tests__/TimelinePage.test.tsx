@@ -9,7 +9,8 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: mockInvoke }));
 import { TimelinePage } from "../components/TimelinePage";
 import { clearPageReads } from "../pageReads";
 import { autoFit } from "../timeline/dayShape";
-import { initialPlayhead, parseTimeline, windowRangeLabel } from "../timeline/model";
+import { presetView } from "../timeline/geometry";
+import { formatReadoutClock, initialPlayhead, parseTimeline, windowRangeLabel } from "../timeline/model";
 import { paletteProperties } from "../timeline/palette";
 import { allRules } from "./support/css";
 
@@ -49,6 +50,11 @@ const checkedZoom = () =>
     .filter((radio) => radio.getAttribute("aria-checked") === "true")
     .map((radio) => radio.textContent);
 const playheadSeconds = () => Number(screen.getByRole("slider", { name: "全天轨迹" }).getAttribute("aria-valuenow"));
+/** The 这一刻 switch: off on every visit; on, the slider reads the line (the playhead). */
+const followSwitch = () => screen.getByRole("checkbox", { name: "这一刻" });
+const followOn = () => {
+  if (followSwitch().getAttribute("aria-checked") !== "true") fireEvent.click(followSwitch());
+};
 const ledgerRange = () => document.querySelector(".tl-ledger .panel-count")?.textContent;
 const autoRange = (date: string) => {
   const day = parseTimeline(synthetic({ date, includeHidden: false }));
@@ -103,7 +109,29 @@ describe("TimelinePage", () => {
     ]);
     expect(checkedZoom()).toEqual(["自动"]);
     expect(ledgerRange()).toBe(autoRange(TODAY));
+    // 这一刻 is off: no line, and the slider reads the 视窗.
+    expect(followSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(document.querySelector(".tl-track-playhead")).toBeNull();
+    expect(screen.getByRole("slider", { name: "全天轨迹" })).toHaveAttribute("aria-valuetext", `视窗 ${autoRange(TODAY)}`);
+    followOn();
+    expect(document.querySelector(".tl-track-playhead")).not.toBeNull();
     expect(playheadSeconds()).toBe(22 * 3600 + 60 + 30);
+  });
+
+  it("opens 这一刻 off on every visit, keeps it across dates for the visit, and stores it nowhere", async () => {
+    const storage = vi.spyOn(Storage.prototype, "setItem");
+    const { showDate, unmount } = renderPage();
+    await flush();
+    followOn();
+    showDate(YESTERDAY);
+    await flush();
+    expect(followSwitch()).toHaveAttribute("aria-checked", "true");
+    unmount();
+    renderPage();
+    await flush();
+    expect(followSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(storage).not.toHaveBeenCalled();
+    expect(mockInvoke.mock.calls.map(([command]) => command).every((command) => command === "get_timeline_summary")).toBe(true);
   });
 
   it("sets the day palette on its root for the painted theme, following it live", async () => {
@@ -148,17 +176,142 @@ describe("TimelinePage", () => {
     expect(screen.queryAllByRole("button", { name: "显示全天" })).toHaveLength(0);
   });
 
-  it("shares the hovered software between the ledger and the lanes", async () => {
+  it("frames the hovered software in the ledger, the lanes and the band at once, and dims nothing", async () => {
+    // jsdom lays nothing out: every box is a 1000px plot from x = 0, so the band has pills.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, toJSON: () => ({}) } as DOMRect);
     renderPage();
     await flush();
     const row = within(screen.getByRole("table")).getAllByRole("button")[0].closest("tr")!;
+    const key = row.dataset.key!;
     fireEvent.pointerEnter(row);
     expect(row).toHaveClass("is-hover");
-    expect(document.querySelectorAll(".tl-lanes .is-hot")).toHaveLength(1);
+    expect(Array.from(document.querySelectorAll<HTMLElement>(".tl-lanes .is-hover")).map((node) => node.dataset.key)).toEqual([key]);
+    const pills = Array.from(document.querySelectorAll<HTMLElement>(".tl-track-band [data-mark]"));
+    expect(pills.filter((pill) => pill.classList.contains("is-hover")).length).toBeGreaterThan(0);
+    expect(pills.filter((pill) => pill.classList.contains("is-hover")).every((pill) => pill.dataset.key === key)).toBe(true);
+    expect(document.querySelectorAll(".is-quiet, .is-dim, .is-dimmed")).toHaveLength(0);
     fireEvent.pointerLeave(row);
     expect(row).not.toHaveClass("is-hover");
-    expect(document.querySelectorAll(".tl-lanes .is-hot")).toHaveLength(0);
+    expect(document.querySelectorAll(".is-hover")).toHaveLength(0);
   });
+
+  it("frames a software hovered in the track in the band and the lanes, never in the ledger", async () => {
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, toJSON: () => ({}) } as DOMRect);
+    renderPage();
+    await flush();
+    const lane = document.querySelector<HTMLElement>(".tl-lanes-row")!;
+    const key = lane.dataset.key!;
+    fireEvent.pointerMove(lane, { clientX: 500, clientY: 300 });
+    expect(lane).toHaveClass("is-hover");
+    const pills = Array.from(document.querySelectorAll<HTMLElement>(".tl-track-band [data-mark]")).filter((pill) => pill.classList.contains("is-hover"));
+    expect(pills.length).toBeGreaterThan(0);
+    expect(pills.every((pill) => pill.dataset.key === key)).toBe(true);
+    expect(document.querySelectorAll(".tl-ledger .is-hover")).toHaveLength(0);
+    expect(document.querySelectorAll(".is-quiet, .is-dim, .is-dimmed")).toHaveLength(0);
+  });
+
+  it("spotlights a software on a click, moves it on a click on another, and ends it on a second click or Esc", async () => {
+    renderPage();
+    await flush();
+    const rows = within(screen.getByRole("table")).getAllByRole("button");
+    const [first, second] = [rows[0].textContent!, rows[1].textContent!];
+    fireEvent.click(rows[0]);
+    expect(pressedRows()).toEqual([first]);
+    expect(document.querySelectorAll(".tl-ledger tbody tr.is-dim").length).toBeGreaterThan(0);
+    fireEvent.click(rows[1]);
+    expect(pressedRows()).toEqual([second]);
+    fireEvent.click(rows[1]);
+    expect(pressedRows()).toEqual([]);
+    fireEvent.click(rows[0]);
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(pressedRows()).toEqual([]);
+  });
+
+  it("zooms with the wheel over a lane row's plot, and scrolls the page over the lanes' keys and the ledger", async () => {
+    // jsdom lays nothing out: every box is a 1000px plot from x = 0.
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({ x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, toJSON: () => ({}) } as DOMRect);
+    renderPage();
+    await flush();
+    fireEvent.click(zoom("6小时"));
+    expect(fireEvent.wheel(document.querySelector(".tl-lanes-key")!, { deltaY: -120, clientX: 500, clientY: 300 })).toBe(true);
+    expect(checkedZoom()).toEqual(["6小时"]);
+    expect(fireEvent.wheel(document.querySelector(".tl-lanes-row")!, { deltaY: -120, clientX: 500, clientY: 300 })).toBe(false);
+    expect(checkedZoom()).toEqual([]);
+    expect(fireEvent.wheel(screen.getByRole("table"), { deltaY: -120, clientX: 500, clientY: 300 })).toBe(true);
+  });
+
+  describe("a click away from the software", () => {
+    const box = { x: 0, y: 0, left: 0, top: 0, right: 1000, bottom: 400, width: 1000, height: 400, toJSON: () => ({}) } as DOMRect;
+    async function spotlit() {
+      vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue(box);
+      renderPage();
+      await flush();
+      const rows = within(screen.getByRole("table")).getAllByRole("button");
+      fireEvent.click(rows[0]);
+      expect(pressedRows()).toEqual([rows[0].textContent]);
+      return rows;
+    }
+    const click = (node: Element, clientX = 500, clientY = 100) => {
+      fireEvent.pointerDown(node, { clientX, clientY, button: 0, buttons: 1, pointerId: 1 });
+      fireEvent.pointerUp(node, { clientX, clientY, pointerId: 1 });
+      fireEvent.click(node, { clientX, clientY, detail: 1 });
+    };
+
+    it("ends the spotlight on the track's blank plot (under the band)", async () => {
+      await spotlit();
+      click(document.querySelector(".tl-track-hit")!, 500, 450);
+      expect(pressedRows()).toEqual([]);
+    });
+
+    it("ends it on the ledger's empty space and on the page background", async () => {
+      const rows = await spotlit();
+      click(document.querySelector(".tl-ledger .panel-head")!);
+      expect(pressedRows()).toEqual([]);
+      fireEvent.click(rows[0]);
+      click(document.getElementById("timeline-content")!);
+      expect(pressedRows()).toEqual([]);
+      fireEvent.click(rows[0]);
+      click(document.querySelector(".tl-hero")!);
+      expect(pressedRows()).toEqual([]);
+    });
+
+    it("keeps it on a control: a zoom key, an expand key, the 这一刻 tick box", async () => {
+      const rows = await spotlit();
+      const name = rows[0].textContent;
+      fireEvent.click(zoom("6小时"));
+      fireEvent.click(document.querySelector(".tl-lanes-key")!);
+      fireEvent.click(followSwitch());
+      expect(pressedRows()).toEqual([name]);
+    });
+
+    it("moves it on another software: a ledger row, a lane, a pill", async () => {
+      const rows = await spotlit();
+      fireEvent.click(rows[1]);
+      expect(pressedRows()).toEqual([rows[1].textContent]);
+      const lane = document.querySelector<HTMLElement>(".tl-lanes-row")!;
+      fireEvent.click(lane);
+      expect(document.querySelector(".tl-lanes-row.is-spot")?.getAttribute("data-key")).toBe(lane.dataset.key);
+      // A pill of another software: the spotlight moves to it (its pills bright, the others dimmed).
+      const pills = () => Array.from(document.querySelectorAll<HTMLElement>(".tl-track-band [data-mark]"));
+      const pill = pills().find((node) => node.dataset.key && node.dataset.key !== lane.dataset.key)!;
+      const key = pill.dataset.key;
+      click(document.querySelector(".tl-track-head-hit")!, Number.parseFloat(pill.style.left) + Number.parseFloat(pill.style.width) / 2, 100);
+      expect(pills().filter((node) => node.dataset.key === key).every((node) => !node.classList.contains("is-dim"))).toBe(true);
+      expect(pills().some((node) => node.classList.contains("is-dim"))).toBe(true);
+    });
+
+    it("keeps it through a drag, and the click it ends in", async () => {
+      const rows = await spotlit();
+      const hit = document.querySelector(".tl-track-hit")!;
+      fireEvent.pointerDown(hit, { clientX: 500, clientY: 450, button: 0, buttons: 1, pointerId: 1 });
+      fireEvent.pointerMove(hit, { clientX: 400, clientY: 450, buttons: 1, pointerId: 1 });
+      fireEvent.pointerUp(hit, { clientX: 400, clientY: 450, pointerId: 1 });
+      fireEvent.click(hit, { clientX: 400, clientY: 450, detail: 1 });
+      expect(pressedRows()).toEqual([rows[0].textContent]);
+    });
+  });
+
+
 
   it("toggles the spotlight from a lane's label, as from a ledger row", async () => {
     renderPage();
@@ -194,6 +347,7 @@ describe("TimelinePage", () => {
     fireEvent.click(within(screen.getByRole("table")).getAllByRole("button")[0]);
     const spotlit = pressedRows();
     expect(spotlit).toHaveLength(1);
+    followOn();
     fireEvent.keyDown(screen.getByRole("slider", { name: "全天轨迹" }), { key: "ArrowLeft", shiftKey: true });
     const playhead = playheadSeconds();
     expect(playhead).toBe(22 * 3600 + 60 + 30 - 600);
@@ -256,6 +410,7 @@ describe("TimelinePage", () => {
     expect(ledgerRange()).toBe(autoRange(YESTERDAY));
     expect(pressedRows()).toEqual([]);
     const yesterday = parseTimeline(synthetic({ date: YESTERDAY, includeHidden: false }));
+    followOn();
     expect(playheadSeconds()).toBe(Math.round((initialPlayhead(yesterday) - yesterday.dayStart) / 1000));
   });
 
@@ -364,7 +519,8 @@ describe("TimelinePage 回放", () => {
   it("swaps the main view for the replay from the 回放 key and back with 返回时间轴, in a dissolve", async () => {
     const { slot } = renderPage();
     await flush();
-    // The replay starts where the page's playhead is.
+    // The replay starts at the 这一刻 line.
+    followOn();
     fireEvent.keyDown(screen.getByRole("slider", { name: "全天轨迹" }), { key: "ArrowLeft" });
     fireEvent.click(screen.getByRole("button", { name: "回放" }));
     // On the way both views are there, neither takes input.
@@ -398,6 +554,55 @@ describe("TimelinePage 回放", () => {
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "回放" }));
     expect(keys).not.toHaveAttribute("data-off");
     expect(keys).not.toHaveAttribute("inert");
+  });
+
+  it("starts where a fresh page's playhead is while 这一刻 is off: 此刻 today, the last record on a past day", async () => {
+    const { showDate } = renderPage();
+    await flush();
+    // The arrows move no line while it is off.
+    fireEvent.keyDown(screen.getByRole("slider", { name: "全天轨迹" }), { key: "ArrowLeft", shiftKey: true });
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    await flush(300);
+    expect(replayClock()).toBe("22:01:30");
+    // Back a quarter hour in the replay and home: the next 回放, still off, starts at 此刻 again.
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    fireEvent.click(screen.getByRole("button", { name: "返回时间轴" }));
+    await flush(300);
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    await flush(300);
+    expect(replayClock()).toBe("22:01:30");
+    fireEvent.click(screen.getByRole("button", { name: "返回时间轴" }));
+    await flush(300);
+    showDate(YESTERDAY);
+    await flush();
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    await flush(300);
+    const yesterday = parseTimeline(synthetic({ date: YESTERDAY, includeHidden: false }));
+    expect(replayClock()).toBe(formatReadoutClock(yesterday, initialPlayhead(yesterday)));
+  });
+
+  it("centres a zoom key on 此刻 while 这一刻 is off, and on the line while it is on", async () => {
+    renderPage();
+    await flush();
+    // The replay leaves the page's playhead a quarter hour back; with 这一刻 off that instant is nowhere to be seen.
+    fireEvent.click(screen.getByRole("button", { name: "回放" }));
+    await flush(300);
+    fireEvent.keyDown(document.body, { key: "ArrowLeft" });
+    fireEvent.click(screen.getByRole("button", { name: "返回时间轴" }));
+    await flush(300);
+    const today = parseTimeline(synthetic({ date: TODAY, includeHidden: false }));
+    const rangeAround = (t: number) => {
+      const view = presetView("1h", t, today);
+      return windowRangeLabel(today, view.start, view.end);
+    };
+    fireEvent.click(zoom("1小时"));
+    await flush(150);
+    expect(ledgerRange()).toBe(rangeAround(initialPlayhead(today)));
+    followOn();
+    fireEvent.click(zoom("24小时"));
+    fireEvent.click(zoom("1小时"));
+    await flush(150);
+    expect(ledgerRange()).toBe(rangeAround(initialPlayhead(today) - 15 * 60_000));
   });
 
   it("returns with Esc", async () => {
@@ -483,7 +688,10 @@ describe("TimelinePage 回放 of an empty day", () => {
 describe("TimelinePage on the ?stress day", () => {
   // The real clock, taken before the fake timers replace it.
   const realNow = performance.now.bind(performance);
-  it("keeps a wheel tick at 1小时 inside a frame's budget", async () => {
+  it.each([
+    ["above the lanes", ".tl-track-hit"],
+    ["over the lanes", ".tl-lanes-row"],
+  ])("keeps a wheel tick at 1小时 %s inside a frame's budget", async (where, selector) => {
     answer = async ({ date, includeHidden }) => timelineSummary(date, includeHidden, HIDDEN, { empty: false, stress: true });
     // jsdom lays nothing out: every box is a 1000px plot from x = 0.
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
@@ -501,7 +709,7 @@ describe("TimelinePage on the ?stress day", () => {
     await flush();
     fireEvent.click(zoom("1小时"));
     await flush(20);
-    const hit = document.querySelector<HTMLElement>(".tl-track-hit")!;
+    const hit = document.querySelector<HTMLElement>(selector)!;
     const ms = realNow;
     const times: number[] = [];
     const ranges = new Set<string | undefined>();
@@ -517,7 +725,7 @@ describe("TimelinePage on the ?stress day", () => {
     expect(ranges.size).toBeGreaterThan(1);
     const sorted = times.slice(4).sort((a, b) => a - b);
     const median = sorted[Math.floor(sorted.length / 2)];
-    console.log(`?stress page at 1小时: wheel tick median ${median.toFixed(1)} ms, max ${sorted[sorted.length - 1].toFixed(1)} ms (jsdom)`);
+    console.log(`?stress page at 1小时, ${where}: wheel tick median ${median.toFixed(1)} ms, max ${sorted[sorted.length - 1].toFixed(1)} ms (jsdom)`);
     // About 8 ms in jsdom on its own; the bound leaves room for a busy machine running the whole suite. jsdom lays
     // nothing out, so the browser's layout and style work is not in this figure (TimelineTrack.test checks the
     // track reads no layout per tick).

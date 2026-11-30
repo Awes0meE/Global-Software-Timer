@@ -20,6 +20,7 @@ function setup({
   includeHidden = false,
   auto = false,
   durationFormat = "decimal_hours",
+  follow = false,
 }: {
   day?: TimelineDay;
   spotlightKey?: string | null;
@@ -28,6 +29,7 @@ function setup({
   includeHidden?: boolean;
   auto?: boolean;
   durationFormat?: DurationFormat;
+  follow?: boolean;
 } = {}) {
   const props = {
     day,
@@ -44,6 +46,8 @@ function setup({
     includeHidden,
     onIncludeHiddenChange: vi.fn(),
     durationFormat,
+    follow,
+    onFollowChange: vi.fn(),
   };
   const result = render(<TimelineDayPanel {...props} />);
   return { ...result, props };
@@ -79,6 +83,27 @@ describe("TimelineDayPanel head", () => {
     expect(popover).toHaveTextContent("每 5 秒记一次，更短的切换记不下来。");
   });
 
+  it("has the 这一刻 tick box right after the title and its ?, controlled by the page", () => {
+    const { rerender, props, container } = setup();
+    const toggle = screen.getByRole("checkbox", { name: "这一刻" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    expect(toggle).toHaveClass("tl-check");
+    const help = screen.getByRole("button", { name: "轨迹怎么看" });
+    const hidden = screen.getByRole("switch", { name: "包含隐藏软件" });
+    expect(help.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(toggle.compareDocumentPosition(hidden) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    // Off: no line on the track.
+    expect(container.querySelector(".tl-track-playhead")).toBeNull();
+    fireEvent.click(toggle);
+    expect(props.onFollowChange).toHaveBeenLastCalledWith(true);
+    rerender(<TimelineDayPanel {...props} follow />);
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    expect(toggle).toHaveClass("is-on");
+    expect(container.querySelector(".tl-track-playhead")).not.toBeNull();
+    fireEvent.click(toggle);
+    expect(props.onFollowChange).toHaveBeenLastCalledWith(false);
+  });
+
   it("has the 包含隐藏软件 switch, controlled by the page", () => {
     const { rerender, props } = setup();
     const toggle = screen.getByRole("switch", { name: "包含隐藏软件" });
@@ -96,7 +121,7 @@ describe("TimelineDayPanel head", () => {
 
 describe("TimelineDayPanel track", () => {
   it("puts the track with its 这一刻 card right under the head", () => {
-    const { container } = setup();
+    const { container } = setup({ follow: true });
     expect(container.querySelector(".tl-day-panel > .panel-head + .tl-track")).not.toBeNull();
     expect(container.querySelector(".tl-track-dock .tl-dock")).toHaveTextContent("浏览器");
   });
@@ -115,12 +140,12 @@ describe("TimelineDayPanel track", () => {
   });
 
   it("dims the dock's other icons under a spotlight", () => {
-    const { container } = setup({ spotlightKey: "app:editor" });
+    const { container } = setup({ spotlightKey: "app:editor", follow: true });
     expect(container.querySelectorAll(".tl-dock-item.is-dimmed")).toHaveLength(2);
   });
 
   it("treats a key that is not software of the day as no spotlight", () => {
-    const { container } = setup({ spotlightKey: "app:hidden" });
+    const { container } = setup({ spotlightKey: "app:hidden", follow: true });
     expect(container.querySelectorAll(".tl-dock-item")).toHaveLength(3);
     expect(container.querySelectorAll(".tl-dock-item.is-dimmed")).toHaveLength(0);
   });
@@ -164,8 +189,9 @@ describe("TimelineDayPanel states", () => {
     expect(screen.getByRole("heading", { name: "全天轨迹" })).toBeInTheDocument();
     expect(screen.getByText("这一天没有记录")).toBeInTheDocument();
     expect(screen.queryByRole("slider")).toBeNull();
-    // The switch stays: a day may have only hidden software.
+    // The switch stays: a day may have only hidden software. Without a track there is no line to show.
     expect(screen.getByRole("switch", { name: "包含隐藏软件" })).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox", { name: "这一刻" })).toBeNull();
   });
 
   it("draws the track before per-segment collection too", () => {

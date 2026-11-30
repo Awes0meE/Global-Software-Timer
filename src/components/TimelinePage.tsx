@@ -21,7 +21,9 @@ import {
   type MorphDirection,
   type MorphPhase,
 } from "../timeline/morph";
+import { createHoverStore } from "../timeline/hoverStore";
 import { paletteProperties } from "../timeline/palette";
+import { CONTROL_SELECTOR, isSoftwareClick } from "../timeline/softwareClick";
 import { startVisiblePolling } from "../visiblePolling";
 import { TimelineDayPanel } from "./TimelineDayPanel";
 import { TimelineHero } from "./TimelineHero";
@@ -107,17 +109,21 @@ const isInvalidDate = (reason: unknown) =>
  * Each visit, and each other date, opens at 自动 (the 视窗 fits what the day holds, `autoFit`) with the playhead at
  * its default, without the 聚光. While 自动 is on, a refresh or 包含隐藏软件 fits the 视窗 again to what the day now
  * holds; any 视窗 the user picks (a preset, the wheel, a drag) leaves 自动 and stays through a refresh. The playhead
- * and the 聚光 stay through a refresh and the switch.
+ * and the 聚光 stay through a refresh and the switch. The 这一刻 switch (the line on the track that follows the
+ * pointer) is off on every visit and kept for the visit only, never stored.
  *
  * The hero's 回放 key swaps the main view for the replay page (TimelineReplay) and its 返回时间轴 swaps it back,
- * through the train (TimelineMorph; under 减少动画 a plain dissolve); the replay starts at the page's playhead and
- * leaves it where the hand stopped. On the way both views are mounted, laid out as they are alone, and inert; the
+ * through the train (TimelineMorph; under 减少动画 a plain dissolve); the replay starts at the 这一刻 line while it
+ * is on, else where a fresh page's playhead is (`initialPlayhead`: 此刻 today, the last record on a past day), and
+ * leaves the playhead where the hand stopped. On the way both views are mounted, laid out as they are alone, and inert; the
  * page fades them on the train's clock and hands the keyboard over at the end. Esc, or the window changing size,
  * jumps to the end.
  *
  * The page owns the day palette: the `--tl-sw-<index>` custom properties for the painted theme, on its root, so the
  * hero, the band, the lanes and the ledger all read the same colours. It also owns the software hovered anywhere on
- * the page (band, lanes, ledger), which quiets the others everywhere.
+ * the page (a store, hoverStore.ts: a hover in the track frames it in the track, a hover on a ledger row frames
+ * that row and the track), and the 聚光, which a click on a software (band, lanes, ledger) toggles, and a click on
+ * anything that is neither a software nor a control, or Esc, ends.
  */
 export function TimelinePage({
   date,
@@ -135,8 +141,10 @@ export function TimelinePage({
   const [auto, setAuto] = useState(true);
   const [view, setView] = useState<Viewport>(() => (cached ? autoFit(cached.day).view : NO_VIEW));
   const [playhead, setPlayhead] = useState(() => (cached ? initialPlayhead(cached.day) : 0));
+  const [follow, setFollow] = useState(false);
   const [spotlightKey, setSpotlightKey] = useState<string | null>(null);
-  const [hoverKey, setHoverKey] = useState<string | null>(null);
+  /** The software under the pointer anywhere on the page: a store, not state, so a hover renders nothing. */
+  const [hover] = useState(createHoverStore);
   const [failedKey, setFailedKey] = useState<string | null>(null);
   const swapContent = useContentSwap(cached?.key ?? null);
   const theme = usePaintedTheme();
@@ -191,7 +199,7 @@ export function TimelinePage({
           setView(autoFit(next).view);
           setPlayhead(initialPlayhead(next));
           setSpotlightKey(null);
-          setHoverKey(null);
+          hover.set(null, "track");
           return;
         }
         if (autoRef.current) {
@@ -436,6 +444,21 @@ export function TimelinePage({
 
   const toggleSpotlight = useCallback((key: string) => setSpotlightKey((current) => (current === key ? null : key)), []);
 
+  // While a spotlight is on, a plain click anywhere that is not on a software item nor on a control ends it. The
+  // items mark their own clicks (softwareClick.ts), and this hears the click after them, on the document; the click
+  // that ends a drag never gets here (the track swallows it). Esc ends it too (TimelineLedger).
+  const spotlit = spotlightKey !== null;
+  useEffect(() => {
+    if (!spotlit) return undefined;
+    const onClick = (event: MouseEvent) => {
+      if (event.button !== 0 || isSoftwareClick(event)) return;
+      if (event.target instanceof Element && event.target.closest(CONTROL_SELECTOR)) return;
+      setSpotlightKey(null);
+    };
+    document.addEventListener("click", onClick);
+    return () => document.removeEventListener("click", onClick);
+  }, [spotlit]);
+
   // Until the new read lands, the figures on screen answer another date or switch: they dim (after 300 ms) and
   // are busy. If a new date fails only the warning shows, so the header date never heads another day's figures;
   // if only the switch's read fails, the day stays under the warning so the switch can be turned back.
@@ -453,10 +476,13 @@ export function TimelinePage({
   const pickZoom = (id: ZoomId) => {
     if (!day) return;
     setAuto(id === "auto");
-    setView(id === "auto" ? autoFit(day).view : presetView(id, playhead, day));
+    // Around the 这一刻 line; with it off, around where a fresh page's playhead is (as 回放 and the + / − keys).
+    setView(id === "auto" ? autoFit(day).view : presetView(id, follow ? playhead : initialPlayhead(day), day));
   };
 
   const palette = useMemo(() => (day ? (paletteProperties(day)[theme] as CSSProperties) : undefined), [day, theme]);
+  /** Where 回放 opens: the line while 这一刻 is on, else a fresh page's playhead. */
+  const replayFrom = day ? (follow ? playhead : initialPlayhead(day)) : 0;
   const selected: ZoomId | null = day ? (auto ? "auto" : activePreset(view, day)) : null;
 
   // Without a day there is nothing to replay.
@@ -508,10 +534,11 @@ export function TimelinePage({
                 onViewChange={moveView}
                 playhead={playhead}
                 onPlayheadChange={movePlayhead}
+                follow={follow}
+                onFollowChange={setFollow}
                 spotlightKey={spotlightKey}
                 onSpotlight={toggleSpotlight}
-                hoverKey={hoverKey}
-                onHoverKey={setHoverKey}
+                hover={hover}
                 auto={auto}
                 onWholeDay={showWholeDay}
                 includeHidden={includeHidden}
@@ -524,8 +551,7 @@ export function TimelinePage({
                 durationFormat={durationFormat}
                 spotlightKey={spotlightKey}
                 onSpotlightChange={setSpotlightKey}
-                hoverKey={hoverKey}
-                onHoverKey={setHoverKey}
+                hover={hover}
               />
             </div>
           ) : null}
@@ -534,7 +560,7 @@ export function TimelinePage({
               <TimelineReplay
                 day={day}
                 durationFormat={durationFormat}
-                initialT={playhead}
+                initialT={replayFrom}
                 onClose={closeReplay}
                 reveal={replayReveal}
                 revealAt={replayAt}
@@ -551,7 +577,7 @@ export function TimelinePage({
         <TimelineMorph
           day={day}
           direction={directionOf(shownStage)}
-          t={playhead}
+          t={shownStage === "closing" ? playhead : replayFrom}
           band={geometry.band}
           view={view}
           ring={geometry.ring}

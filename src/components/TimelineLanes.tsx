@@ -2,16 +2,18 @@
 //
 // What the list owns:
 //   - Which software get a row. Collapsed: the software with the most 专注 in the 视窗, cut to `count` (the ledger's
-//     rows, with the spotlit one and the one under the playhead swapped in when they rank lower). 「展开其他窗口 N 个」
+//     rows, with the spotlit one and, while 这一刻 is on, the one under the line swapped in when they rank lower). 「展开其他窗口 N 个」
 //     adds every other software with a 窗口 in the 视窗; under those, 「展开后台 N 个」 adds the ones that only ran in
 //     the background there. Inside each of the three groups the rows follow the day's list (palette.ts `dayList`),
 //     so the rainbow always runs downward. Before per-segment collection 窗口 and 后台 cannot be told apart: the
 //     rest is one group, 「展开其他 N 个」.
-//   - The label column (icon and full name), the row heights by tier, the plate under the hovered or spotlit row,
-//     and the fading of every other row.
+//   - The label column (icon and full name), the row heights by tier, the plate under the hovered or spotlit row
+//     (the hovered one framed in the accent colour; nothing else changes), and the fading of every other row under
+//     a spotlight.
 //   - The readout of the block under the pointer: its time range, the name of that time and how long it was.
-//   - Pointer and keyboard: pressing a label toggles the spotlight; pressing or dragging in the plot moves the
-//     playhead; the two keys are real buttons. While a drag seeks, the root carries [data-drag].
+//   - Pointer and keyboard: a click on a row (its label or its plot) toggles the spotlight; the two keys are real
+//     buttons. A drag in the plot pans the 视窗 and the wheel zooms it: the track's (TimelineTrack.tsx), which also
+//     keeps a drag from counting as a click.
 //   - Motion: opening lets the new rows cascade in while the panel grows; closing is quicker, and when the page is
 //     scrolled further than the shorter page allows, it scrolls the page back over the closing instead of jumping
 //     after it (foldGlide.ts, shared with the ledger). Only transform, opacity and clip-path move (Web Animations,
@@ -34,7 +36,6 @@ import type { DurationFormat } from "../api";
 import { formatDurationZh } from "../i18n";
 import { MOTION_EASE, MOTION_EASE_IN, motionReduced, motionScale } from "../motion";
 import { paintedTheme } from "../theme";
-import { nowOf } from "../timeline/dayShape";
 import type { Viewport } from "../timeline/geometry";
 import { levelsOf, toPx, type LevelKind, type PxSeg } from "../timeline/levels";
 import {
@@ -46,6 +47,8 @@ import {
   type Interval,
   type TimelineDay,
 } from "../timeline/model";
+import { frameKeys, type HoverStore } from "../timeline/hoverStore";
+import { markSoftwareClick } from "../timeline/softwareClick";
 import { colorProperty, dayList, swatch, type ThemeId } from "../timeline/palette";
 import { useFrameView } from "../timeline/useFrameView";
 import { edgeOf, glide, scrollBack, scrollerOf, type Glide } from "./foldGlide";
@@ -65,18 +68,20 @@ export interface TimelineLanesProps {
   plotLeft: number;
   /** The plot's width in px; 0 until it is measured (draw nothing that needs x then). */
   width: number;
-  /** The playhead, epoch ms. The track draws the playhead line itself, over the lanes. */
-  t: number;
+  /**
+   * The line's instant while 这一刻 is on (epoch ms): the software with the 专注 then is swapped into the collapsed
+   * list. Null while it is off. The track draws the line itself, over the lanes.
+   */
+  t: number | null;
   /** The spotlit software, or null. Everything else steps back. */
   spot: string | null;
-  /** The software hovered anywhere on the page (band, lanes, ledger), or null. */
-  hoverKey: string | null;
-  /** Report the software under the pointer; null when the pointer leaves it. */
-  onHover: (key: string | null) => void;
-  /** Toggle the spotlight on a software (pressing the spotlit one again clears it). */
+  /**
+   * The page's hover (hoverStore.ts): the hovered software's row gets the frame (written to the DOM, no render), and
+   * the row under the pointer is reported as a track hover.
+   */
+  hover: HoverStore;
+  /** Toggle the spotlight on a software (clicking the spotlit one again clears it). */
   onSpot: (key: string) => void;
-  /** Move the playhead; the page clamps it to [00:00, 此刻]. */
-  onSeek: (t: number) => void;
   /** How many software the collapsed list shows: 5, or 4 in a short window. */
   count: number;
   durationFormat: DurationFormat;
@@ -101,8 +106,6 @@ export const LANE_ROW_HEIGHT: Record<"regular" | "compact", Record<LaneTier, num
 const ICON_SIZE: Record<LaneTier, number> = { top: 16, window: 14, background: 12 };
 /** The pointer picks a block this far outside its edges too, px (a 2px block is hard to hit). */
 const REACH = 3;
-/** A drag along the rows starts after this much movement, px. */
-const DRAG_START = 3;
 /** Opening: the rows cascade in over at most this long, ms, one at most this far after the one above. */
 const CASCADE_MS = 240;
 const CASCADE_STEP_MS = 26;
@@ -161,18 +164,18 @@ function rankedKeys(day: TimelineDay, view: Viewport, spot: string | null, count
   return keys;
 }
 
-/** `keys` with the software that has the 专注 at the playhead swapped in for the last one, when it is not there. */
-function withHeld(day: TimelineDay, view: Viewport, t: number, keys: string[], count: number): string[] {
-  if (t < view.start || t > view.end) return keys;
+/** `keys` with the software that has the 专注 at the line swapped in for the last one, when it is not there. */
+function withHeld(day: TimelineDay, view: Viewport, t: number | null, keys: string[], count: number): string[] {
+  if (t === null || t < view.start || t > view.end) return keys;
   const held = dockAt(day, t).items.find((item) => item.tier === "focus")?.key;
   return held === undefined || keys.includes(held) ? keys : [...keys.slice(0, count - 1), held];
 }
 
 /**
- * The software the collapsed list shows: `rankedKeys`, and the software with the 专注 at the playhead swapped in
- * for the last one when it ranks lower. The same software as the ledger's rows, plus that one.
+ * The software the collapsed list shows: `rankedKeys`, and (这一刻 on) the software with the 专注 at the line
+ * swapped in for the last one when it ranks lower. The same software as the ledger's rows, plus that one.
  */
-export function laneKeys(day: TimelineDay, view: Viewport, t: number, spot: string | null, count: number): string[] {
+export function laneKeys(day: TimelineDay, view: Viewport, t: number | null, spot: string | null, count: number): string[] {
   return withHeld(day, view, t, rankedKeys(day, view, spot, count), count);
 }
 
@@ -235,28 +238,31 @@ interface RowProps {
   segs: PxSeg[];
   width: number;
   color: string;
-  /** Hovered or spotlit. */
+  /** Spotlit (the plate under the row and its strip drawn bright). A hover only frames the row (`is-hover`, on the DOM). */
   hot: boolean;
   pinned: boolean;
   /** Another software is spotlit. */
   dim: boolean;
-  /** Another software is hovered. */
-  quiet: boolean;
   onSpot: (key: string) => void;
   onFocus: (key: string) => void;
   onBlur: (key: string) => void;
 }
 
-const Row = memo(function Row({ id, name, iconUrl, tier, height, segs, width, color, hot, pinned, dim, quiet, onSpot, onFocus, onBlur }: RowProps) {
-  const state = (hot ? " is-hot" : "") + (pinned ? " is-spot" : "") + (dim ? " is-dim" : quiet ? " is-quiet" : "");
+const Row = memo(function Row({ id, name, iconUrl, tier, height, segs, width, color, hot, pinned, dim, onSpot, onFocus, onBlur }: RowProps) {
+  const state = (hot ? " is-hot" : "") + (pinned ? " is-spot" : "") + (dim ? " is-dim" : "");
+  // A click anywhere on the row, its label (also from the keyboard) or its plot, toggles the spotlight.
   return (
-    <div className={`tl-lanes-row is-${tier}${state}`} data-key={id} style={{ "--tl-lane-c": color, height } as CSSProperties}>
+    <div className={`tl-lanes-row is-${tier}${state}`} data-key={id} style={{ "--tl-lane-c": color, height } as CSSProperties}
+      onClick={(event) => {
+        markSoftwareClick(event.nativeEvent);
+        onSpot(id);
+      }}
+    >
       <i className="tl-lanes-plate" aria-hidden="true" />
       <button
         type="button"
         className="tl-lanes-label"
         aria-pressed={pinned}
-        onClick={() => onSpot(id)}
         onFocus={(event) => {
           if (event.currentTarget.matches(":focus-visible")) onFocus(id);
         }}
@@ -301,7 +307,8 @@ interface SegEntry {
 // ---------------------------------------------------------------------------------------------------------------
 // The list
 
-export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hoverKey, onHover, onSpot, onSeek, count }: TimelineLanesProps) {
+// Memoised: the track renders again as the 这一刻 card changes under a moving pointer, and none of that is the lanes'.
+export const TimelineLanes = memo(function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hover, onSpot, count }: TimelineLanesProps) {
   const heights = LANE_ROW_HEIGHT[useShortWindow() ? "compact" : "regular"];
   const exact = view.end - view.start <= 2 * HOUR;
   const runOnly = day.status === "before_collection";
@@ -309,7 +316,7 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
 
   // ---- which software get a row, in the day's list order inside each group
   // The ledger is worked out once per 视窗 the ledger counts (useFrameView: while a drag or the wheel keeps moving
-  // it, every MOVING_RECOUNT_MS), so the rows are always the ledger's; the playhead only swaps one software in. The
+  // it, every MOVING_RECOUNT_MS), so the rows are always the ledger's; the line only swaps one software in. The
   // strips themselves follow the live 视窗.
   const counted = useFrameView(view, day);
   const ranked = useMemo(() => rankedKeys(day, counted, spot, count), [day, counted.start, counted.end, spot, count]);
@@ -334,29 +341,28 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
     return segs;
   };
 
-  // ---- pointer: the row and the block under it, and seeking. The handlers the rows get never change.
+  // ---- pointer: the row and the block under it. The handlers the rows get never change.
   const rootRef = useRef<HTMLDivElement>(null);
-  const live = useRef({ day, view, width, plotLeft, hoverKey, onHover, onSpot, onSeek });
-  live.current = { day, view, width, plotLeft, hoverKey, onHover, onSpot, onSeek };
+  const live = useRef({ plotLeft, hover, onSpot });
+  live.current = { plotLeft, hover, onSpot };
   /** The block the readout describes (it keeps the last one while it fades), and whether it shows. */
   const [tip, setTip] = useState<Tip | null>(null);
   const [tipOn, setTipOn] = useState(false);
   const tipRef = useRef<HTMLDivElement>(null);
   const tipWas = useRef(false);
   const aim = useRef<{ key: string | null; x0: number }>({ key: null, x0: -1 });
-  const drag = useRef<{ x: number; on: boolean } | null>(null);
   const mine = useRef<string | null>(null);
 
   const handlers = useRef({
     spot: (key: string) => live.current.onSpot(key),
     focus: (key: string) => {
       mine.current = key;
-      live.current.onHover(key);
+      live.current.hover.set(key, "track");
     },
     blur: (key: string) => {
       if (mine.current === key) {
         mine.current = null;
-        if (live.current.hoverKey === key) live.current.onHover(null);
+        live.current.hover.release(key, "track");
       }
     },
   }).current;
@@ -371,44 +377,22 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
     if (mine.current !== null) {
       const key = mine.current;
       mine.current = null;
-      if (live.current.hoverKey === key) live.current.onHover(null);
+      live.current.hover.release(key, "track");
     }
-  };
-  const seekAt = (clientX: number) => {
-    const now = live.current;
-    const root = rootRef.current;
-    if (!root || now.width <= 0) return;
-    const x = Math.min(Math.max(clientX - root.getBoundingClientRect().left - now.plotLeft, 0), now.width);
-    const time = now.view.start + (x / now.width) * (now.view.end - now.view.start);
-    now.onSeek(Math.min(Math.max(time, now.day.dayStart), nowOf(now.day)));
   };
   const moved = (event: ReactPointerEvent<HTMLDivElement>) => {
     const now = live.current;
     const root = rootRef.current;
-    if (!root) return;
-    const state = drag.current;
-    if (state && (event.buttons & 1) === 1) {
-      if (!state.on && Math.abs(event.clientX - state.x) < DRAG_START) return;
-      if (!state.on) {
-        state.on = true;
-        root.setPointerCapture?.(event.pointerId);
-        // The track's playhead may follow a drag without its slide.
-        root.setAttribute("data-drag", "");
-        clearTip();
-      }
-      seekAt(event.clientX);
-      return;
-    }
-    if (event.pointerType === "touch") return;
+    if (!root || event.pointerType === "touch") return;
     const row = (event.target as HTMLElement).closest<HTMLElement>(".tl-lanes-row");
     const key = row?.dataset.key;
     if (!row || key === undefined) {
       unhover();
       return;
     }
-    if (mine.current !== key || now.hoverKey !== key) {
+    if (mine.current !== key || now.hover.get().key !== key) {
       mine.current = key;
-      now.onHover(key);
+      now.hover.set(key, "track");
     }
     const box = root.getBoundingClientRect();
     const x = event.clientX - box.left - now.plotLeft;
@@ -432,18 +416,13 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
     setTip({ key, seg: found, top: rowBox.top - box.top, height: rowBox.height });
     setTipOn(true);
   };
-  const pressed = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const root = rootRef.current;
-    if (!root || event.button !== 0 || live.current.width <= 0) return;
-    if (!(event.target as HTMLElement).closest(".tl-lanes-row")) return;
-    if (event.clientX - root.getBoundingClientRect().left < live.current.plotLeft) return;
-    drag.current = { x: event.clientX, on: false };
-    seekAt(event.clientX);
-  };
-  const released = () => {
-    rootRef.current?.removeAttribute("data-drag");
-    drag.current = null;
-  };
+
+  // The hovered software's row is framed straight on the DOM (no render), and framed again after every render of
+  // the list (a row opened or built anew).
+  useLayoutEffect(() => {
+    frameKeys(rootRef.current, ".tl-lanes-row", hover.get().key);
+  });
+  useEffect(() => hover.subscribe((next) => frameKeys(rootRef.current, ".tl-lanes-row", next.key)), [hover]);
 
   // The readout sits right under its row (above it at the end of the list), centred on the block and kept inside
   // the plot. From block to block it glides; it never slides in from where it was last shown.
@@ -592,10 +571,9 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
       segs={segsOf(key)}
       width={width}
       color={colorOf(day, key)}
-      hot={hoverKey === key || spot === key}
+      hot={spot === key}
       pinned={spot === key}
       dim={spot !== null && spot !== key}
-      quiet={spot === null && hoverKey !== null && hoverKey !== key}
       onSpot={handlers.spot}
       onFocus={handlers.focus}
       onBlur={handlers.blur}
@@ -628,9 +606,6 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
       ref={rootRef}
       style={{ "--tl-lanes-gutter": `${plotLeft}px` } as CSSProperties}
       onPointerMove={moved}
-      onPointerDown={pressed}
-      onPointerUp={released}
-      onPointerCancel={released}
       onPointerLeave={unhover}
     >
       <div className="tl-lanes-rows">{groups.top.map((key) => row(key, "top"))}</div>
@@ -677,7 +652,7 @@ export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hove
       {tipNode}
     </div>
   );
-}
+});
 
 // ---------------------------------------------------------------------------------------------------------------
 // The legend in the track's 「?」 popover

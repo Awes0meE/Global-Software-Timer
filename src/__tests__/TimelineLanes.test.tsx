@@ -5,10 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LaneLegend, laneKeys, TimelineLanes, type TimelineLanesProps } from "../components/TimelineLanes";
 import type { Viewport } from "../timeline/geometry";
 import type { TimelineDay } from "../timeline/model";
+import { createHoverStore } from "../timeline/hoverStore";
 import { dayList, swatch } from "../timeline/palette";
 import lanesCss from "../components/TimelineLanes.css?raw";
 import stripCss from "../components/LaneStrip.css?raw";
-import { token } from "./support/css";
+import { parseRules, token } from "./support/css";
 import { buildDay, HOUR, stressSpec, T0, T_END } from "./support/timelineDayBuilder";
 import { at, BANNED_WORDS, timelineFixture } from "./support/timelineFixture";
 
@@ -32,10 +33,8 @@ function props(overrides: Partial<TimelineLanesProps> = {}): TimelineLanesProps 
     width,
     t: at(8),
     spot: null,
-    hoverKey: null,
-    onHover: vi.fn(),
+    hover: createHoverStore(),
     onSpot: vi.fn(),
-    onSeek: vi.fn(),
     count: 2,
     durationFormat: "decimal_hours",
     ...overrides,
@@ -204,38 +203,89 @@ describe("a row", () => {
     }
   });
 
-  it("lights the hovered or spotlit row and steps the others back", () => {
-    const { container, rerender } = render(<TimelineLanes {...props({ hoverKey: "app:editor" })} />);
-    expect(row(container, "app:editor")).toHaveClass("is-hot");
-    expect(row(container, "app:browser")).toHaveClass("is-quiet");
-    expect(row(container, "app:browser")).not.toHaveClass("is-dim");
+  it("frames the hovered row (from the track or the ledger) and dims nothing; the spotlight steps the others back", () => {
+    const hover = createHoverStore();
+    const { container, rerender } = render(<TimelineLanes {...props({ hover })} />);
+    for (const source of ["track", "ledger"] as const) {
+      act(() => hover.set("app:editor", source));
+      // A frame only: not the spotlight's plate.
+      expect(row(container, "app:editor").className).toBe("tl-lanes-row is-top is-hover");
+      expect(row(container, "app:browser").className).toBe("tl-lanes-row is-top");
+    }
+    expect(container.querySelector(".is-quiet, .is-dim")).toBeNull();
 
-    rerender(<TimelineLanes {...props({ hoverKey: "app:editor", spot: "app:browser" })} />);
+    rerender(<TimelineLanes {...props({ hover, spot: "app:browser" })} />);
     expect(row(container, "app:browser")).toHaveClass("is-hot", "is-spot");
+    expect(row(container, "app:browser")).not.toHaveClass("is-hover");
     expect(row(container, "app:browser").querySelector("svg.tl-strip")).toHaveClass("is-hot");
-    expect(row(container, "app:editor")).toHaveClass("is-dim", "is-hot");
+    // The render keeps the frame.
+    expect(row(container, "app:editor")).toHaveClass("is-dim", "is-hover");
+    expect(row(container, "app:editor")).not.toHaveClass("is-hot");
     expect(screen.getByRole("button", { name: /浏览器/ })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("toggles the spotlight from its label and seeks from its plot", () => {
-    const onSpot = vi.fn();
-    const onSeek = vi.fn();
-    const { container } = render(<TimelineLanes {...props({ onSpot, onSeek })} />);
-    fireEvent.click(screen.getByRole("button", { name: /编辑器/ }));
-    expect(onSpot).toHaveBeenCalledWith("app:editor");
-    // 60px into the plot: 10:00.
-    fireEvent.pointerDown(row(container, "app:editor").querySelector(".tl-lanes-strip")!, { button: 0, clientX: PLOT_LEFT + 60 });
-    expect(onSeek).toHaveBeenCalledWith(at(10));
+  it("frames in the accent colour and keeps no rule that quiets the other rows", () => {
+    const rules = parseRules(lanesCss).rules;
+    const frame = rules.find((rule) => rule.selectors.includes(".tl-lanes-row.is-hover .tl-lanes-plate"))!;
+    expect(frame.declarations["box-shadow"]).toMatch(/var\(--tl-frame\)/);
+    // No plate of its own under a hovered row that is not spotlit: the frame alone.
+    expect(rules.find((rule) => rule.selectors.includes(".tl-lanes-row.is-hover:not(.is-hot) .tl-lanes-plate"))?.declarations.background).toBe("none");
+    // After the spotlight's ring, so a spotlit row under the pointer is framed too.
+    const spot = rules.findIndex((rule) => rule.selectors.includes(".tl-lanes-row.is-spot .tl-lanes-plate"));
+    expect(rules.indexOf(frame)).toBeGreaterThan(spot);
+    expect(lanesCss).not.toMatch(/is-quiet/);
   });
+
+  it("builds no row again when the hover moves", () => {
+    const hover = createHoverStore();
+    render(<TimelineLanes {...props({ hover })} />);
+    act(() => hover.set("app:editor", "track"));
+    const strips = () => document.querySelectorAll("svg.tl-strip");
+    const before = Array.from(strips());
+    act(() => hover.set("app:browser", "track"));
+    // The same strips stay, and only the row now under the pointer is framed.
+    expect(Array.from(strips())).toEqual(before);
+    expect(Array.from(document.querySelectorAll(".tl-lanes-row.is-hover")).map((node) => (node as HTMLElement).dataset.key)).toEqual(["app:browser"]);
+  });
+
+  it("toggles the spotlight with a click on its label (or the keyboard) and on its plot", async () => {
+    const user = userEvent.setup();
+    const onSpot = vi.fn();
+    const { container } = render(<TimelineLanes {...props({ onSpot })} />);
+    fireEvent.click(screen.getByRole("button", { name: /编辑器/ }));
+    expect(onSpot).toHaveBeenCalledTimes(1);
+    expect(onSpot).toHaveBeenLastCalledWith("app:editor");
+    // 60px into the plot: a block of 浏览器's.
+    fireEvent.click(row(container, "app:browser").querySelector(".tl-lanes-strip")!, { clientX: PLOT_LEFT + 60 });
+    expect(onSpot).toHaveBeenCalledTimes(2);
+    expect(onSpot).toHaveBeenLastCalledWith("app:browser");
+    // A press in the plot moves nothing by itself: the track pans on a drag.
+    fireEvent.pointerDown(row(container, "app:editor").querySelector(".tl-lanes-strip")!, { button: 0, clientX: PLOT_LEFT + 60 });
+    expect(onSpot).toHaveBeenCalledTimes(2);
+    screen.getByRole("button", { name: /编辑器/ }).focus();
+    await user.keyboard("{Enter}");
+    expect(onSpot).toHaveBeenCalledTimes(3);
+    expect(onSpot).toHaveBeenLastCalledWith("app:editor");
+  });
+
+  it("swaps in the software under the line only while 这一刻 is on", () => {
+    const day = timelineFixture({ extra: 3 });
+    // At 12:15 聊天 has the 专注; it is not among the top two of the 视窗.
+    expect(laneKeys(day, VIEW, at(12, 15), null, 2)).toContain("app:chat");
+    expect(laneKeys(day, VIEW, null, null, 2)).not.toContain("app:chat");
+    const { container } = render(<TimelineLanes {...props({ day, t: null })} />);
+    expect(rowKeys(container, "top")).toEqual(["app:editor", "app:browser"]);
+  });
+
 });
 
 describe("the readout of the block under the pointer", () => {
   it("names the time range, the level and how long", () => {
-    const onHover = vi.fn();
-    const { container } = render(<TimelineLanes {...props({ onHover })} />);
+    const hover = createHoverStore();
+    const { container } = render(<TimelineLanes {...props({ hover })} />);
     // 浏览器's 挂机, 10:30–11:00, sits at 90–120px.
     fireEvent.pointerMove(row(container, "app:browser").querySelector(".tl-lanes-strip")!, { clientX: PLOT_LEFT + 100 });
-    expect(onHover).toHaveBeenLastCalledWith("app:browser");
+    expect(hover.get()).toEqual({ key: "app:browser", source: "track" });
     const tip = container.querySelector(".tl-lanes-tip")!;
     expect(tip).toHaveClass("is-on");
     expect(tip.textContent).toBe("10:30–11:00挂机 30分钟");
@@ -259,14 +309,14 @@ describe("the readout of the block under the pointer", () => {
   });
 
   it("goes away when the pointer leaves the rows", () => {
-    const onHover = vi.fn();
-    const { container, rerender } = render(<TimelineLanes {...props({ onHover })} />);
+    const hover = createHoverStore();
+    const { container } = render(<TimelineLanes {...props({ hover })} />);
     fireEvent.pointerMove(row(container, "app:browser").querySelector(".tl-lanes-strip")!, { clientX: PLOT_LEFT + 100 });
-    // The page takes the hover up.
-    rerender(<TimelineLanes {...props({ onHover, hoverKey: "app:browser" })} />);
+    expect(row(container, "app:browser")).toHaveClass("is-hover");
     fireEvent.pointerLeave(container.querySelector(".tl-lanes")!);
     expect(container.querySelector(".tl-lanes-tip")).not.toHaveClass("is-on");
-    expect(onHover).toHaveBeenLastCalledWith(null);
+    expect(hover.get().key).toBeNull();
+    expect(container.querySelector(".is-hover")).toBeNull();
   });
 });
 
@@ -549,7 +599,7 @@ describe("a busy day", () => {
     const durations: { phase: string; ms: number }[] = [];
     let phase = "mount";
     const onRender: ProfilerOnRenderCallback = (_id, _kind, actual) => durations.push({ phase, ms: actual });
-    const base = { day, width: 1000, count: 5, t: day.dayStart + 10 * HOUR };
+    const base = { day, width: 1000, count: 5, t: day.dayStart + 10 * HOUR, hover: createHoverStore() };
     const view16h = { start: day.dayStart + 4 * HOUR, end: day.dayStart + 20 * HOUR };
     const panned = { start: day.dayStart + 4.5 * HOUR, end: day.dayStart + 20.5 * HOUR };
     const tree = (overrides: Partial<TimelineLanesProps>) => (
@@ -569,32 +619,37 @@ describe("a busy day", () => {
     const started = performance.now();
     rerender(tree({ view: panned }));
     const wall = performance.now() - started;
+    // A hover renders nothing at all: the frame is written to the DOM.
     phase = "hover";
-    rerender(tree({ view: panned, hoverKey: dayList(day)[0].key }));
+    act(() => base.hover.set(dayList(day)[0].key, "track"));
     phase = "hover-move";
-    rerender(tree({ view: panned, hoverKey: dayList(day)[1].key }));
+    act(() => base.hover.set(dayList(day)[1].key, "track"));
 
     const pan = total("pan");
-    const hover = total("hover-move");
+    const hover = total("hover") + total("hover-move");
     console.info(
       `[lanes] ${rowKeys(container).length} rows, ${day.segments.length} segments: view change ${pan.toFixed(1)} ms render (${wall.toFixed(1)} ms wall), hover move ${hover.toFixed(1)} ms`,
     );
     // jsdom is several times slower than WebView2; these bounds only catch a render that works the whole day out.
     expect(rowKeys(container).length).toBeGreaterThanOrEqual(35);
     expect(pan).toBeLessThan(120);
-    expect(hover).toBeLessThan(pan);
+    expect(hover).toBe(0);
+    expect(container.querySelectorAll(".tl-lanes-row.is-hover")).toHaveLength(1);
   });
 
   it("keeps every row's strip for a hover: only the rows whose heat changes draw again", async () => {
     const user = userEvent.setup();
     const day = busyDay();
     const view = { start: day.dayStart + 9 * HOUR, end: day.dayStart + 15 * HOUR };
-    const { container, rerender } = render(<TimelineLanes {...props({ day, view, width: 1000, count: 5 })} />);
+    const hover = createHoverStore();
+    const { container, rerender } = render(<TimelineLanes {...props({ day, view, width: 1000, count: 5, hover })} />);
     await user.click(screen.getByRole("button", { name: /展开其他窗口/ }));
     await user.click(screen.getByRole("button", { name: /展开后台/ }));
     const before = Array.from(container.querySelectorAll("svg.tl-strip path")).map((path) => path);
+
     const key = dayList(day)[2].key;
-    rerender(<TimelineLanes {...props({ day, view, width: 1000, count: 5, hoverKey: key })} />);
+    rerender(<TimelineLanes {...props({ day, view, width: 1000, count: 5, hover })} />);
+    act(() => hover.set(key, "track"));
     const after = Array.from(container.querySelectorAll("svg.tl-strip path"));
     // The same nodes: nothing was re-created.
     expect(after).toHaveLength(before.length);

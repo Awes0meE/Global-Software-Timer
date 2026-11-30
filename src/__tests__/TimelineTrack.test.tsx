@@ -7,6 +7,7 @@ import type { TimelineLanesProps } from "../components/TimelineLanes";
 import { TimelineTrack, type TimelineTrackProps } from "../components/TimelineTrack";
 import trackCss from "../components/TimelineTrack.css?raw";
 import { focusStretches } from "../timeline/dayShape";
+import { createHoverStore } from "../timeline/hoverStore";
 import { fullDayView, type Viewport } from "../timeline/geometry";
 import { parseTimeline, type TimelineDay } from "../timeline/model";
 import { colorProperty, paletteProperties } from "../timeline/palette";
@@ -99,23 +100,42 @@ function fixture(options: { generatedAt?: number; early?: boolean } = {}): Timel
 
 type Setup = Partial<Omit<TimelineTrackProps, "onViewChange" | "onPlayheadChange">>;
 
-function setup({ day = fixture(), view, playhead = at(9, 30), ...rest }: Setup = {}) {
+// The 这一刻 switch is on unless a test says otherwise: most of these tests are about the line.
+function setup({ day = fixture(), view, playhead = at(9, 30), follow = true, ...rest }: Setup = {}) {
   const onViewChange = vi.fn();
   const onPlayheadChange = vi.fn();
-  const props: TimelineTrackProps = { day, view: view ?? fullDayView(day), playhead, onViewChange, onPlayheadChange, ...rest };
+  const props: TimelineTrackProps = { day, view: view ?? fullDayView(day), playhead, onViewChange, onPlayheadChange, follow, ...rest };
   const result = render(<TimelineTrack {...props} />);
   const slider = screen.getByRole("slider", { name: "全天轨迹" });
   const root = result.container.querySelector<HTMLElement>(".tl-track")!;
   const hit = result.container.querySelector<HTMLElement>(".tl-track-hit")!;
   const headHit = result.container.querySelector<HTMLElement>(".tl-track-head-hit")!;
-  return { ...result, props, slider, root, hit, headHit, onViewChange, onPlayheadChange };
+  const lanesBox = result.container.querySelector<HTMLElement>(".tl-track-lanes")!;
+  return { ...result, props, slider, root, hit, headHit, lanesBox, onViewChange, onPlayheadChange };
+}
+
+/** The page's hover, as a store the test watches: `told` hears every change of the hovered key. */
+function watchedHover() {
+  const hover = createHoverStore();
+  const told = vi.fn();
+  hover.subscribe((next) => told(next.key));
+  return { hover, told };
 }
 
 const spanOf = (view: Viewport) => view.end - view.start;
 const lastView = (spy: ReturnType<typeof vi.fn>) => spy.mock.calls[spy.mock.calls.length - 1][0] as Viewport;
-const click = (node: HTMLElement, clientX: number) => {
-  fireEvent.pointerDown(node, { clientX, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
-  fireEvent.pointerUp(node, { clientX, clientY: 100, pointerId: 1 });
+/** A press, a release and the click they make, at the same place. */
+const click = (node: HTMLElement, clientX: number, clientY = 100) => {
+  fireEvent.pointerDown(node, { clientX, clientY, button: 0, buttons: 1, pointerId: 1 });
+  fireEvent.pointerUp(node, { clientX, clientY, pointerId: 1 });
+  fireEvent.click(node, { clientX, clientY, detail: 1 });
+};
+/** A lane row of the mocked lanes: the rows sit in `.tl-lanes-row`. */
+const laneRow = () => {
+  const row = document.createElement("div");
+  row.className = "tl-lanes-row";
+  screen.getByTestId("lanes").append(row);
+  return row;
 };
 
 beforeEach(() => {
@@ -251,20 +271,168 @@ describe("TimelineTrack pointer and wheel", () => {
     expect(onViewChange).toHaveBeenCalledTimes(3);
   });
 
-  it("leaves the wheel over the lanes to the page", () => {
-    const { onViewChange } = setup();
-    expect(fireEvent.wheel(screen.getByTestId("lanes"), { deltaY: -100, clientX: 500, clientY: 100 })).toBe(true);
-    expect(onViewChange).not.toHaveBeenCalled();
+  it("zooms with the wheel over a lane row's plot too, around the instant under the pointer, and stops the page scrolling there", () => {
+    const { onViewChange, props } = setup({ follow: false });
+    const x = 375;
+    const anchor = props.view.start + (x / PLOT_WIDTH) * spanOf(props.view);
+    expect(fireEvent.wheel(laneRow(), { deltaY: -200, clientX: x, clientY: 300 })).toBe(false);
+    const next = lastView(onViewChange);
+    expect(spanOf(next)).toBeCloseTo(24 * HOUR * 1.0015 ** -200, -1);
+    expect(next.start + (x / PLOT_WIDTH) * spanOf(next)).toBeCloseTo(anchor, -1);
   });
 
-  it("moves the playhead to the instant under a click, never past 此刻", () => {
-    const { hit, onPlayheadChange, unmount } = setup({ view: { start: at(8), end: at(12) } });
-    click(hit, 250);
-    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9));
-    unmount();
-    const today = setup({ day: fixture({ generatedAt: at(10) }), view: { start: at(8), end: at(12) } });
-    click(today.headHit, 900);
-    expect(today.onPlayheadChange).toHaveBeenLastCalledWith(at(10));
+  // A long open list must still scroll with the wheel: only the plot zooms.
+  it("leaves the wheel to the page over the label column, the lanes' keys and the space under the rows", () => {
+    const box = HTMLElement.prototype.getBoundingClientRect as unknown as ReturnType<typeof vi.fn>;
+    // The plot starts 176px in (the label column), as in the app.
+    box.mockReturnValue({ x: 176, y: 0, left: 176, top: 0, right: 176 + PLOT_WIDTH, bottom: 400, width: PLOT_WIDTH, height: 400, toJSON: () => ({}) } as DOMRect);
+    const { root, hit, lanesBox, onViewChange } = setup({ view: { start: at(8), end: at(12) }, follow: false });
+    const row = laneRow();
+    // The label column of a lane row and of the band.
+    expect(fireEvent.wheel(row, { deltaY: -200, clientX: 60, clientY: 300 })).toBe(true);
+    expect(fireEvent.wheel(hit, { deltaY: -200, clientX: 60, clientY: 100 })).toBe(true);
+    // An expand key under the rows, over the plot.
+    const key = document.createElement("button");
+    key.className = "tl-lanes-key";
+    screen.getByTestId("lanes").append(key);
+    expect(fireEvent.wheel(key, { deltaY: -200, clientX: 600, clientY: 380 })).toBe(true);
+    // The lanes' box itself and the track's padding under the rows.
+    expect(fireEvent.wheel(lanesBox, { deltaY: -200, clientX: 600, clientY: 390 })).toBe(true);
+    expect(fireEvent.wheel(root, { deltaY: -200, clientX: 600, clientY: 398 })).toBe(true);
+    expect(onViewChange).not.toHaveBeenCalled();
+    // The plot of the row still zooms.
+    expect(fireEvent.wheel(row, { deltaY: -200, clientX: 600, clientY: 300 })).toBe(false);
+    expect(onViewChange).toHaveBeenCalledTimes(1);
+  });
+
+  // The line follows the pointer by itself (see 「这一刻」 below): a click has nothing to move, on or off.
+  it("moves nothing on a click", () => {
+    for (const follow of [true, false]) {
+      const { hit, headHit, onPlayheadChange, unmount } = setup({ view: { start: at(8), end: at(12) }, follow });
+      click(hit, 250);
+      click(headHit, 900);
+      expect(onPlayheadChange).not.toHaveBeenCalled();
+      unmount();
+    }
+  });
+
+  it("toggles the spotlight on the software of the pill under a click, and a drag is no click", () => {
+    for (const follow of [true, false]) {
+      const onSpotlight = vi.fn();
+      // 09:15 is the editor's stretch (x = 312), 10:15 the browser's (x = 562); 11:30 is the desktop, no pill.
+      const { hit, headHit, unmount } = setup({ view: { start: at(8), end: at(12) }, follow, onSpotlight });
+      click(hit, 312);
+      expect(onSpotlight).toHaveBeenLastCalledWith("app:editor");
+      click(headHit, 562);
+      expect(onSpotlight).toHaveBeenLastCalledWith("app:browser");
+      click(hit, 875);
+      expect(onSpotlight).toHaveBeenCalledTimes(2);
+      // Below the band (jsdom: its box ends at 400px) a click is on no pill.
+      click(hit, 312, 450);
+      // A drag that ends on a pill, and the click it ends in.
+      fireEvent.pointerDown(hit, { clientX: 400, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+      fireEvent.pointerMove(hit, { clientX: 312, clientY: 100, buttons: 1, pointerId: 1 });
+      fireEvent.pointerUp(hit, { clientX: 312, clientY: 100, pointerId: 1 });
+      fireEvent.click(hit, { clientX: 312, clientY: 100, detail: 1 });
+      expect(onSpotlight).toHaveBeenCalledTimes(2);
+      // The next real click counts again.
+      click(hit, 312);
+      expect(onSpotlight).toHaveBeenCalledTimes(3);
+      unmount();
+    }
+  });
+
+  it("does not eat the next click after a drag that ended without a pointerup", () => {
+    const onSpotlight = vi.fn();
+    const { hit } = setup({ view: { start: at(8), end: at(12) }, onSpotlight });
+    // A drag the system cancelled.
+    fireEvent.pointerDown(hit, { clientX: 400, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 312, clientY: 100, buttons: 1, pointerId: 1 });
+    fireEvent.pointerCancel(hit, { clientX: 312, clientY: 100, pointerId: 1 });
+    fireEvent.click(hit, { clientX: 312, clientY: 100, detail: 1 });
+    expect(onSpotlight).toHaveBeenCalledTimes(1);
+    // A drag whose button came up out of sight.
+    fireEvent.pointerDown(hit, { clientX: 400, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 312, clientY: 100, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 312, clientY: 100, buttons: 0, pointerId: 1 });
+    fireEvent.click(hit, { clientX: 312, clientY: 100, detail: 1 });
+    expect(onSpotlight).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives back the spotlight there was when a double-click on a pill shows the whole day", () => {
+    for (const before of [null, "app:browser", "app:editor"]) {
+      const onWholeDay = vi.fn();
+      let spot: string | null = before;
+      const onSpotlight = vi.fn((key: string) => {
+        spot = spot === key ? null : key;
+      });
+      const { hit, rerender, props, unmount } = setup({ view: { start: at(8), end: at(12) }, spotlightKey: before, onSpotlight, onWholeDay });
+      // A double-click on the editor's pill: two clicks (the second with detail 2), then the double-click.
+      click(hit, 312);
+      rerender(<TimelineTrack {...props} spotlightKey={spot} />);
+      fireEvent.pointerDown(hit, { clientX: 312, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+      fireEvent.pointerUp(hit, { clientX: 312, clientY: 100, pointerId: 1 });
+      fireEvent.click(hit, { clientX: 312, clientY: 100, detail: 2 });
+      fireEvent.doubleClick(hit, { clientX: 312, clientY: 100 });
+      expect(spot, String(before)).toBe(before);
+      expect(onWholeDay).toHaveBeenCalledTimes(1);
+      unmount();
+    }
+  });
+
+  it("spotlights nothing when a press in the lanes is let go over the band", () => {
+    const onSpotlight = vi.fn();
+    const { root, hit } = setup({ view: { start: at(8), end: at(12) }, onSpotlight });
+    const row = laneRow();
+    // Straight up from a lane to the editor's pill: no drag (it moved no 3px sideways), and no click on the band.
+    fireEvent.pointerDown(row, { clientX: 312, clientY: 300, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerUp(hit, { clientX: 312, clientY: 100, pointerId: 1 });
+    // The click goes to what both have in common, the track.
+    fireEvent.click(root, { clientX: 312, clientY: 100, detail: 1 });
+    expect(onSpotlight).not.toHaveBeenCalled();
+  });
+
+  it("puts the line where a touch taps while 这一刻 is on, instead of a spotlight", () => {
+    document.documentElement.dataset.motion = "reduced";
+    const onSpotlight = vi.fn();
+    const { container, hit, onPlayheadChange } = setup({ view: { start: at(8), end: at(12) }, onSpotlight });
+    fireEvent.pointerDown(hit, { clientX: 312, clientY: 100, button: 0, buttons: 1, pointerId: 1, pointerType: "touch" });
+    fireEvent.pointerUp(hit, { clientX: 312, clientY: 100, pointerId: 1, pointerType: "touch" });
+    fireEvent.click(hit, { clientX: 312, clientY: 100, detail: 1 });
+    // x = 312 of 1000px over 08:00–12:00.
+    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9, 14, 52) + 800);
+    expect(container.querySelector(".tl-track-playhead em")).toHaveTextContent("09:14");
+    expect(onSpotlight).not.toHaveBeenCalled();
+  });
+
+  it("pans by dragging in the lanes' plot, and the click that ends the drag reaches nothing under it", () => {
+    const { lanesBox, onViewChange } = setup({ view: { start: at(8), end: at(12) } });
+    const lanesRoot = screen.getByTestId("lanes");
+    // The lanes (mocked here) put their rows in `.tl-lanes-row`; a drag only starts on a row's plot.
+    const row = document.createElement("div");
+    row.className = "tl-lanes-row";
+    lanesRoot.append(row);
+    const rowClick = vi.fn();
+    row.addEventListener("click", rowClick);
+    fireEvent.pointerDown(row, { clientX: 500, clientY: 300, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(row, { clientX: 498, clientY: 300, buttons: 1, pointerId: 1 });
+    expect(onViewChange).not.toHaveBeenCalled();
+    fireEvent.pointerMove(row, { clientX: 400, clientY: 300, buttons: 1, pointerId: 1 });
+    expect(lastView(onViewChange)).toEqual({ start: at(8, 24), end: at(12, 24) });
+    fireEvent.pointerUp(row, { clientX: 400, clientY: 300, pointerId: 1 });
+    fireEvent.click(row);
+    expect(rowClick).not.toHaveBeenCalled();
+    // A plain click on the row reaches it.
+    fireEvent.pointerDown(row, { clientX: 400, clientY: 300, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerUp(row, { clientX: 400, clientY: 300, pointerId: 1 });
+    fireEvent.click(row);
+    expect(rowClick).toHaveBeenCalledTimes(1);
+    // Off the rows (the keys under them) nothing pans.
+    onViewChange.mockClear();
+    fireEvent.pointerDown(lanesBox, { clientX: 500, clientY: 300, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(lanesBox, { clientX: 400, clientY: 300, buttons: 1, pointerId: 1 });
+    fireEvent.pointerUp(lanesBox, { clientX: 400, clientY: 300, pointerId: 1 });
+    expect(onViewChange).not.toHaveBeenCalled();
   });
 
   it("pans by dragging more than 3px, without moving the playhead", () => {
@@ -316,66 +484,83 @@ describe("TimelineTrack 专注 band", () => {
     expect(container.querySelector(".tl-track")).toHaveClass("is-exact");
   });
 
-  it("dims everything but the spotlit software, and quiets everything but the hovered one", () => {
-    const { container, rerender, props } = setup({ view: { start: at(9), end: at(11) }, spotlightKey: "app:browser" });
-    const looks = () => tiles(container).map((tile) => [tile.classList.contains("is-dim"), tile.classList.contains("is-quiet")]);
+  it("dims everything but the spotlit software, and frames the hovered one's pills without dimming anything", () => {
+    const { hover } = watchedHover();
+    const { container, rerender, props } = setup({ view: { start: at(9), end: at(11) }, spotlightKey: "app:browser", hover });
+    const looks = () => tiles(container).map((tile) => [tile.classList.contains("is-dim"), tile.classList.contains("is-hover")]);
     expect(looks()).toEqual([
       [true, false],
       [false, false],
       [false, false],
     ]);
-    rerender(<TimelineTrack {...props} spotlightKey={null} hoverKey="app:editor" />);
+    // The browser has two tiles (its 专注 and its 挂机): both framed; the editor's stays as it is.
+    rerender(<TimelineTrack {...props} spotlightKey={null} />);
+    act(() => hover.set("app:browser", "ledger"));
     expect(looks()).toEqual([
       [false, false],
       [false, true],
       [false, true],
     ]);
+    expect(container.querySelector(".is-quiet")).toBeNull();
+    // Under the spotlight the hovered software is framed too.
+    rerender(<TimelineTrack {...props} spotlightKey="app:browser" />);
+    act(() => hover.set("app:editor", "track"));
+    expect(looks()).toEqual([
+      [true, true],
+      [false, false],
+      [false, false],
+    ]);
   });
 
-  it("lifts the stretch under the pointer, shows its own range and length, and reports it after a short rest", async () => {
-    const onHoverKey = vi.fn();
-    const { container, root, rerender, props } = setup({ view: { start: at(9), end: at(11) }, onHoverKey });
+  it("frames in the accent colour, and has no rule left that quiets the others", () => {
+    const rules = parseRules(trackCss).rules;
+    const frame = rules.find((rule) => rule.selectors.includes(".tl-pill.is-hover"))!;
+    expect(frame.selectors).toContain(".tl-tile.is-hover");
+    expect(frame.declarations.outline).toMatch(/var\(--tl-frame\)/);
+    expect(trackCss).not.toMatch(/is-quiet/);
+  });
+
+  it("lifts the stretch under the pointer, shows its own range and length, and reports it at once", () => {
+    const { hover, told: onHoverKey } = watchedHover();
+    const { container, root } = setup({ view: { start: at(9), end: at(11) }, hover });
     // 10:15 is the 浏览器 stretch 10:00–10:30.
     fireEvent.pointerMove(root, { clientX: 625, clientY: 100 });
     expect(container.querySelector("[data-lift]")?.querySelector("b")).toHaveTextContent("浏览器");
     const card = container.querySelector(".tl-hovercard")!;
     expect(card).toHaveClass("is-on");
     expect([...card.querySelectorAll("b, .num")].map((node) => node.textContent)).toEqual(["浏览器", "10:00:00–10:30:00", "30分钟"]);
-    expect(onHoverKey).not.toHaveBeenCalled();
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
     expect(onHoverKey).toHaveBeenLastCalledWith("app:browser");
-    // The page now hovers it; leaving clears it.
-    rerender(<TimelineTrack {...props} onHoverKey={onHoverKey} hoverKey="app:browser" />);
+    // On to the editor's stretch: the page hears of it straight away.
+    fireEvent.pointerMove(root, { clientX: 250, clientY: 100 });
+    expect(onHoverKey).toHaveBeenLastCalledWith("app:editor");
+    fireEvent.pointerMove(root, { clientX: 625, clientY: 100 });
+    expect(onHoverKey).toHaveBeenLastCalledWith("app:browser");
+    expect(hover.get()).toEqual({ key: "app:browser", source: "track" });
+    // Leaving clears it.
     fireEvent.pointerLeave(root);
     expect(onHoverKey).toHaveBeenLastCalledWith(null);
     expect(container.querySelector("[data-lift]")).toBeNull();
   });
 
-  it("leaves the page's hover alone when something else took it", async () => {
-    const onHoverKey = vi.fn();
-    const { root, rerender, props } = setup({ view: { start: at(9), end: at(11) }, onHoverKey });
+  it("leaves the page's hover alone when something else took it", () => {
+    const { hover, told: onHoverKey } = watchedHover();
+    const { root } = setup({ view: { start: at(9), end: at(11) }, hover });
     fireEvent.pointerMove(root, { clientX: 625, clientY: 100 });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
+    expect(onHoverKey).toHaveBeenLastCalledWith("app:browser");
     // The ledger took the hover meanwhile.
-    rerender(<TimelineTrack {...props} onHoverKey={onHoverKey} hoverKey="app:editor" />);
+    act(() => hover.set("app:editor", "ledger"));
     onHoverKey.mockClear();
     fireEvent.pointerLeave(root);
     expect(onHoverKey).not.toHaveBeenCalled();
   });
 
-  // Quieting the page restyles every pill, lane and ledger row: on a busy day that cost frames over 50 ms in the
-  // middle of a drag (task 7 measurement), so a drag or the wheel holds the page's hover as it is.
-  it("does not quiet the page during a drag or the wheel, and does after it once the pointer rests", async () => {
-    const onHoverKey = vi.fn();
+  // During a drag or the wheel the pills pass under a still pointer on every frame, and each new hover renders the
+  // page again (task 7 measured a page-wide restyle there at over 50 ms a frame), so the page's hover holds still.
+  it("tells the page nothing during a drag or the wheel, and tells it once it ends", async () => {
+    const { hover, told: onHoverKey } = watchedHover();
     function Stateful() {
       const [view, setView] = useState<Viewport>({ start: at(9), end: at(11) });
-      return (
-        <TimelineTrack day={fixture()} view={view} onViewChange={setView} playhead={at(9, 30)} onPlayheadChange={() => {}} onHoverKey={onHoverKey} />
-      );
+      return <TimelineTrack day={fixture()} view={view} onViewChange={setView} playhead={at(9, 30)} onPlayheadChange={() => {}} hover={hover} />;
     }
     const { container } = render(<Stateful />);
     const root = container.querySelector<HTMLElement>(".tl-track")!;
@@ -384,55 +569,51 @@ describe("TimelineTrack 专注 band", () => {
       act(async () => {
         await new Promise((resolve) => setTimeout(resolve, ms));
       });
-    // The pointer comes to the 浏览器 stretch (10:00–10:30) and the drag starts before the rest is over.
-    fireEvent.pointerMove(root, { clientX: 625, clientY: 100 });
+    // The button goes down below the band (no pill), and the drag brings the 浏览器 stretch (10:00–10:30) under
+    // the pointer: a press is no hover, and nor is the drag.
+    fireEvent.pointerMove(root, { clientX: 625, clientY: 450 });
     fireEvent.pointerDown(hit, { clientX: 625, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 626, clientY: 100, buttons: 1, pointerId: 1 });
+    expect(onHoverKey).not.toHaveBeenCalled();
     fireEvent.pointerMove(hit, { clientX: 631, clientY: 100, buttons: 1, pointerId: 1 });
     expect(root).toHaveAttribute("data-gesture", "drag");
     await rest();
     fireEvent.pointerMove(hit, { clientX: 640, clientY: 100, buttons: 1, pointerId: 1 });
     await rest();
     expect(onHoverKey).not.toHaveBeenCalled();
-    // Let go: the pointer still rests on 浏览器, and after the rest the page hears of it.
+    // Let go: the pointer still rests on 浏览器, and the page hears of it.
     fireEvent.pointerUp(hit, { clientX: 640, clientY: 100, pointerId: 1 });
     expect(root).not.toHaveAttribute("data-gesture");
-    await rest();
     expect(onHoverKey).toHaveBeenLastCalledWith("app:browser");
-    // The wheel holds it too: the pointer comes to 编辑器 and the wheel turns (a tick inside each settle time) for
-    // longer than the rest; nothing is told until it stops.
+    // The wheel holds it too: the pointer comes to 编辑器 while the wheel turns (a tick inside each settle time);
+    // nothing is told until it stops.
     onHoverKey.mockClear();
-    fireEvent.pointerMove(root, { clientX: 300, clientY: 100 });
     for (let tick = 0; tick < 4; tick += 1) {
-      fireEvent.wheel(root, { deltaY: -10, clientX: 300, clientY: 100 });
+      fireEvent.wheel(hit, { deltaY: -10, clientX: 300, clientY: 100 });
       expect(root).toHaveAttribute("data-gesture", "wheel");
-      await rest(100);
+      fireEvent.pointerMove(root, { clientX: 300, clientY: 100 });
+      // Well inside the wheel's settle time (140 ms), even on a busy machine.
+      await rest(30);
     }
-    expect(onHoverKey).not.toHaveBeenCalled();
-    // The wheel settles (its timer ends the gesture; the test renders that when the rest is over), then the rest.
+    // The hover told before the wheel is lifted once, as it starts; nothing new is told while it turns.
+    expect(onHoverKey.mock.calls).toEqual([[null]]);
+    // The wheel settles (its timer ends the gesture).
     await rest(200);
-    await rest(300);
+    expect(root).not.toHaveAttribute("data-gesture");
     expect(onHoverKey).toHaveBeenLastCalledWith("app:editor");
   });
 
   it("lifts the page's hover once when a drag starts, so the pill it named does not stay lit while it moves away", async () => {
-    let hoverKey: string | null = null;
-    const onHoverKey = vi.fn((key: string | null) => {
-      hoverKey = key;
-    });
+    const { hover, told: onHoverKey } = watchedHover();
     function Stateful() {
       const [view, setView] = useState<Viewport>({ start: at(9), end: at(11) });
-      return (
-        <TimelineTrack day={fixture()} view={view} onViewChange={setView} playhead={at(9, 30)} onPlayheadChange={() => {}} hoverKey={hoverKey} onHoverKey={onHoverKey} />
-      );
+      return <TimelineTrack day={fixture()} view={view} onViewChange={setView} playhead={at(9, 30)} onPlayheadChange={() => {}} hover={hover} />;
     }
     const { container } = render(<Stateful />);
     const root = container.querySelector<HTMLElement>(".tl-track")!;
     const hit = container.querySelector<HTMLElement>(".tl-track-hit")!;
-    // The pointer rests on 浏览器 and the page is told.
+    // The pointer comes to 浏览器 and the page is told.
     fireEvent.pointerMove(root, { clientX: 625, clientY: 100 });
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 300));
-    });
     expect(onHoverKey).toHaveBeenLastCalledWith("app:browser");
     onHoverKey.mockClear();
     // A drag starts: the hover is lifted once, and nothing new is told while it lasts.
@@ -471,17 +652,21 @@ describe("TimelineTrack 专注 band", () => {
     expect([...container.querySelectorAll(".tl-blank")].map((node) => node.textContent)).not.toContainEqual(expect.stringMatching(/^逐段记录/));
   });
 
-  it("dims and quiets the pills without building the band again", () => {
-    const { container, rerender, props } = setup({ view: { start: at(9), end: at(11) } });
+  it("dims and frames the pills without building the band again, and frames them without a render", () => {
+    const { hover } = watchedHover();
+    const { container, rerender, props } = setup({ view: { start: at(9), end: at(11) }, hover });
     const before = tiles(container);
     icons.renders = 0;
     rerender(<TimelineTrack {...props} />);
     const plain = icons.renders;
     icons.renders = 0;
-    rerender(<TimelineTrack {...props} hoverKey="app:editor" />);
-    expect(icons.renders).toBe(plain);
+    act(() => hover.set("app:editor", "track"));
+    expect(icons.renders).toBe(0);
+    expect(tiles(container)[0]).toHaveClass("is-hover");
     rerender(<TimelineTrack {...props} spotlightKey="app:browser" />);
-    expect(icons.renders).toBe(plain * 2);
+    expect(icons.renders).toBe(plain);
+    // A render keeps the frame.
+    expect(tiles(container)[0]).toHaveClass("is-hover");
     expect(tiles(container)).toEqual(before);
     expect(tiles(container).map((tile) => tile.classList.contains("is-dim"))).toEqual([true, false, false]);
   });
@@ -829,24 +1014,25 @@ describe("TimelineTrack ruler and hover", () => {
     const band = container.querySelector(".tl-track-band")!;
     const boxes = HTMLElement.prototype.getBoundingClientRect as unknown as ReturnType<typeof vi.fn>;
     boxes.mockClear();
+    const hit = container.querySelector<HTMLElement>(".tl-track-hit")!;
     for (let tick = 0; tick < 8; tick += 1) {
-      fireEvent.wheel(root, { deltaY: 10, clientX: 500, clientY: 60 });
+      fireEvent.wheel(hit, { deltaY: 10, clientX: 500, clientY: 60 });
       fireEvent.pointerMove(root, { clientX: 500 + tick, clientY: 60 });
     }
     expect(root).toHaveAttribute("data-gesture", "wheel");
     const reads = boxes.mock.contexts.filter((node) => node === band);
-    // One by the wheel, one by the hover's first move; the rest of the gesture reuses them.
-    expect(reads).toHaveLength(2);
+    // One by the wheel; the rest of the gesture, the hover's moves included, reuses it.
+    expect(reads).toHaveLength(1);
   });
 
   it("writes 24:00 at the day's end on the crosshair's chip, as the ruler does", () => {
-    const { container, root } = setup();
+    const { container, root } = setup({ follow: false });
     fireEvent.pointerMove(root, { clientX: PLOT_WIDTH, clientY: 300 });
     expect(container.querySelector(".tl-cross em")).toHaveTextContent(/^24:00$/);
   });
 
   it("writes the seconds close in, and 24:00:00 at the day's end", () => {
-    const { container, root } = setup({ view: { start: at(23), end: DAY_END } });
+    const { container, root } = setup({ view: { start: at(23), end: DAY_END }, follow: false });
     fireEvent.pointerMove(root, { clientX: PLOT_WIDTH, clientY: 300 });
     expect(container.querySelector(".tl-cross em")).toHaveTextContent(/^24:00:00$/);
     // Coming in again, the crosshair is at the pointer at once.
@@ -866,7 +1052,7 @@ describe("TimelineTrack ruler and hover", () => {
   });
 
   it("keeps the bright ruler inside the plot, so the page never scrolls sideways under it", () => {
-    const { container, root } = setup();
+    const { container, root } = setup({ follow: false });
     const clip = container.querySelector(".tl-lens-clip")!;
     expect(clip.querySelector(".tl-lens")).not.toBeNull();
     const rule = parseRules(trackCss).rules.find((item) => item.selector === ".tl-lens-clip")!.declarations;
@@ -918,10 +1104,245 @@ describe("TimelineTrack playhead, 此刻 and 这一刻", () => {
   });
 });
 
+// The 这一刻 switch (the panel's): off, there is no line; on, the line follows the pointer over the track, no click.
+describe("TimelineTrack 这一刻 switch", () => {
+  const VIEW = { start: at(8), end: at(12) };
+  const lineText = (container: HTMLElement) => container.querySelector(".tl-track-playhead em")?.textContent ?? null;
+  const cardName = (container: HTMLElement) => container.querySelector(".tl-track-dock .tl-dock-name")?.textContent ?? null;
+  // x = 250 is 09:00 in VIEW (250 px an hour); the editor has the 专注 09:00–10:00, the browser 10:00–10:30.
+  const move = (node: Element, clientX: number) => fireEvent.pointerMove(node, { clientX, clientY: 300 });
+
+  // Under 减少动画 the line is at the pointer at once; the glide has a test of its own.
+  beforeEach(() => {
+    document.documentElement.dataset.motion = "reduced";
+  });
+
+  it("is off unless the panel turns it on", () => {
+    const day = fixture();
+    const { container } = render(<TimelineTrack day={day} view={VIEW} onViewChange={vi.fn()} playhead={at(9, 30)} onPlayheadChange={vi.fn()} />);
+    expect(container.querySelector(".tl-track-playhead")).toBeNull();
+  });
+
+  it("shows no line, no time chip and no 这一刻 card when off; 此刻, the crosshair and the pills' card stay", () => {
+    const { container, root, slider, onPlayheadChange } = setup({ day: fixture({ generatedAt: at(11, 30) }), view: VIEW, follow: false });
+    expect(container.querySelector(".tl-track-playhead")).toBeNull();
+    expect(container.querySelector(".tl-track-dock-row")).toBeNull();
+    expect(container.querySelector(".tl-run-dot")).toBeNull();
+    expect(container.querySelector(".tl-track-now")).not.toBeNull();
+    move(root, 250);
+    expect(container.querySelector(".tl-cross em")).toHaveTextContent(/^09:00$/);
+    expect(container.querySelector(".tl-hovercard")).not.toBeNull();
+    expect(container.querySelector(".tl-track-playhead")).toBeNull();
+    // The crosshair keeps following.
+    move(root, 375);
+    expect(container.querySelector(".tl-cross em")).toHaveTextContent(/^09:30$/);
+    expect(container.querySelector<HTMLElement>(".tl-cross")!.style.transform).toBe("translate3d(375.00px, 0, 0)");
+    fireEvent.pointerLeave(root);
+    expect(onPlayheadChange).not.toHaveBeenCalled();
+    // The slider says what the 视窗 shows; the arrows have nothing to move.
+    expect(slider).toHaveAttribute("aria-valuetext", "视窗 08:00 – 12:00");
+    expect(slider).toHaveAttribute("aria-valuenow", String(10 * 3600));
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(onPlayheadChange).not.toHaveBeenCalled();
+    // Nothing held in the lanes for a line that is not there.
+    expect(lanes.last!.t).toBeNull();
+  });
+
+  // As the zoom keys do (TimelinePage): with no line, around where a fresh page's playhead is (the day's last record).
+  it("zooms around where a fresh page's playhead is with + and − when off", () => {
+    const { slider, onViewChange } = setup({ view: VIEW, playhead: at(9), follow: false });
+    fireEvent.keyDown(slider, { key: "+" });
+    expect(lastView(onViewChange)).toEqual({ start: at(11), end: at(13) });
+  });
+
+  it("pans the 视窗 with the arrows when off: a tenth of it, half with Shift", () => {
+    const { slider, onViewChange, onPlayheadChange } = setup({ view: VIEW, follow: false });
+    fireEvent.keyDown(slider, { key: "ArrowRight" });
+    expect(lastView(onViewChange)).toEqual({ start: at(8, 24), end: at(12, 24) });
+    fireEvent.keyDown(slider, { key: "ArrowLeft", shiftKey: true });
+    expect(lastView(onViewChange)).toEqual({ start: at(6, 24), end: at(10, 24) });
+    expect(onPlayheadChange).not.toHaveBeenCalled();
+  });
+
+  it("follows the pointer over the track without a click, and stays where it was when the pointer leaves", async () => {
+    const { container, root, slider, rerender, props, onPlayheadChange } = setup({ view: VIEW, playhead: at(9, 30) });
+    expect(lineText(container)).toBe("09:30");
+    move(root, 250);
+    expect(lineText(container)).toBe("09:00");
+    expect(container.querySelector<HTMLElement>(".tl-track-playhead")!.style.transform).toBe("translate3d(250px, 0, 0)");
+    expect(cardName(container)).toBe("编辑器");
+    expect(slider).toHaveAttribute("aria-valuetext", "09:00:00，专注 编辑器");
+    expect(slider).toHaveAttribute("aria-valuenow", String(9 * 3600));
+    // Over the lanes too. The card says something new at most every 80 ms of a sweep, and then catches up.
+    move(screen.getByTestId("lanes"), 510);
+    expect(lineText(container)).toBe("10:02");
+    expect(cardName(container)).toBe("编辑器");
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 100)));
+    expect(cardName(container)).toBe("浏览器");
+    // The page hears of it once the pointer leaves, not on every move.
+    expect(onPlayheadChange).not.toHaveBeenCalled();
+    fireEvent.pointerLeave(root);
+    expect(onPlayheadChange).toHaveBeenCalledTimes(1);
+    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(10, 2, 24));
+    expect(lineText(container)).toBe("10:02");
+    rerender(<TimelineTrack {...props} playhead={at(10, 2, 24)} />);
+    expect(lineText(container)).toBe("10:02");
+  });
+
+  it("stays where it was when the pointer goes to the label column or past the plot", () => {
+    const { container, root, onPlayheadChange } = setup({ view: VIEW });
+    move(root, 250);
+    move(root, -20);
+    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9));
+    expect(lineText(container)).toBe("09:00");
+    move(root, 375);
+    move(root, PLOT_WIDTH + 10);
+    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9, 30));
+    expect(lineText(container)).toBe("09:30");
+  });
+
+  it("keeps the line inside [00:00, 此刻]", () => {
+    const today = setup({ day: fixture({ generatedAt: at(10) }), view: VIEW });
+    move(today.root, 900);
+    expect(lineText(today.container)).toBe("10:00");
+    expect(today.container.querySelector(".tl-track-playhead.is-now")).not.toBeNull();
+    // At 此刻 the line's pill says it: 此刻's own mark steps back.
+    expect(today.container.querySelector(".tl-track-now")).toHaveClass("is-under");
+    fireEvent.pointerLeave(today.root);
+    expect(today.onPlayheadChange).toHaveBeenLastCalledWith(at(10));
+    today.unmount();
+    const whole = setup();
+    move(whole.root, 0);
+    fireEvent.pointerLeave(whole.root);
+    expect(whole.onPlayheadChange).toHaveBeenLastCalledWith(at(0));
+  });
+
+  it("shows no crosshair and no bright ruler while on: one line, the white one", () => {
+    const { container, root } = setup({ view: VIEW });
+    move(root, 250);
+    expect(container.querySelector(".tl-cross")).toBeNull();
+    expect(container.querySelector(".tl-lens")).toBeNull();
+    // The pill under the pointer still says its own range.
+    expect(container.querySelector(".tl-hovercard")).not.toBeNull();
+  });
+
+  it("does not chase the pointer during a drag, and follows it again once the drag ends", () => {
+    const { container, root, hit, onViewChange, onPlayheadChange } = setup({ view: VIEW });
+    move(root, 250);
+    fireEvent.pointerDown(hit, { clientX: 250, clientY: 100, button: 0, buttons: 1, pointerId: 1 });
+    fireEvent.pointerMove(hit, { clientX: 150, clientY: 100, buttons: 1, pointerId: 1 });
+    expect(onViewChange).toHaveBeenCalled();
+    expect(lineText(container)).toBe("09:00");
+    fireEvent.pointerUp(hit, { clientX: 150, clientY: 100, pointerId: 1 });
+    expect(onPlayheadChange).not.toHaveBeenCalled();
+    move(root, 375);
+    expect(lineText(container)).toBe("09:30");
+  });
+
+  it("moves the line with the arrows while on, and tells the page at once", () => {
+    const { container, root, slider, onPlayheadChange } = setup({ view: VIEW });
+    move(root, 250);
+    fireEvent.keyDown(slider, { key: "ArrowRight", shiftKey: true });
+    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9, 10));
+    expect(lineText(container)).toBe("09:10");
+    expect(slider).toHaveAttribute("aria-valuetext", "09:10:00，专注 编辑器");
+  });
+
+  it("zooms around the line with + and − while on", () => {
+    const { root, slider, onViewChange } = setup({ view: VIEW, playhead: at(9) });
+    move(root, 375);
+    fireEvent.keyDown(slider, { key: "+" });
+    expect(lastView(onViewChange)).toEqual({ start: at(8, 30), end: at(10, 30) });
+  });
+
+  it("places the line at the pointer when it is turned on over the track, else where it was", () => {
+    const over = setup({ view: VIEW, playhead: at(9, 30), follow: false });
+    move(over.root, 250);
+    over.rerender(<TimelineTrack {...over.props} follow />);
+    expect(lineText(over.container)).toBe("09:00");
+    over.unmount();
+    const away = setup({ view: VIEW, playhead: at(9, 30), follow: false });
+    move(away.root, 250);
+    fireEvent.pointerLeave(away.root);
+    away.rerender(<TimelineTrack {...away.props} follow />);
+    expect(lineText(away.container)).toBe("09:30");
+  });
+
+  it("hands the page the line's place when it is turned off under the pointer", () => {
+    const { root, rerender, props, onPlayheadChange } = setup({ view: VIEW });
+    move(root, 250);
+    rerender(<TimelineTrack {...props} follow={false} />);
+    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(9));
+  });
+
+  // The lanes' collapsed rows must not change under a moving pointer: they hold the page's playhead, which the line
+  // hands over when the pointer leaves (or a key or 回放 moves it).
+  it("swaps the software at the page's playhead into the lanes while on, not the one under the moving line", () => {
+    const { root, rerender, props } = setup({ view: VIEW, playhead: at(9, 45) });
+    expect(lanes.last!.t).toBe(at(9, 45));
+    move(root, 400);
+    move(root, 510);
+    expect(lanes.last!.t).toBe(at(9, 45));
+    rerender(<TimelineTrack {...props} playhead={at(10, 2, 24)} />);
+    expect(lanes.last!.t).toBe(at(10, 2, 24));
+  });
+
+  it("writes the line's classes again after a render (a zoom), so none is left from before", () => {
+    const day = fixture({ generatedAt: at(10) });
+    const { container, root, rerender, props } = setup({ day, view: VIEW });
+    move(root, 900);
+    expect(container.querySelector(".tl-track-playhead")).toHaveClass("is-now");
+    expect(container.querySelector(".tl-track-now")).toHaveClass("is-under");
+    rerender(<TimelineTrack {...props} view={{ start: at(9), end: at(11) }} />);
+    expect(container.querySelector(".tl-track-playhead")).toHaveClass("is-now");
+    expect(container.querySelector(".tl-track-now")).toHaveClass("is-under");
+    move(root, 100);
+    rerender(<TimelineTrack {...props} view={VIEW} />);
+    expect(container.querySelector(".tl-track-playhead")).not.toHaveClass("is-now");
+    expect(container.querySelector(".tl-track-now")).not.toHaveClass("is-under");
+  });
+
+
+
+  it("builds neither the band nor the card again while the card says the same", () => {
+    const { container, root } = setup({ view: VIEW });
+    move(root, 255);
+    icons.renders = 0;
+    for (const x of [260, 270, 280, 290]) move(root, x);
+    expect(lineText(container)).toBe("09:09");
+    expect(icons.renders).toBe(0);
+    move(root, 510);
+    expect(icons.renders).toBeGreaterThan(0);
+  });
+
+  it("glides to the pointer, and is there at once coming in and under 减少动画", async () => {
+    delete document.documentElement.dataset.motion;
+    const { container, root } = setup({ view: VIEW });
+    move(root, 250);
+    expect(lineText(container)).toBe("09:00");
+    move(root, 500);
+    expect(lineText(container)).not.toBe("10:00");
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 700)));
+    expect(lineText(container)).toBe("10:00");
+  });
+
+  // The line glides frame by frame (above); a CSS transition on it, or on what rides it, would lag behind that.
+  it("puts no CSS transition on the line or what rides it, and gives them their own layers while on", () => {
+    const rules = parseRules(trackCss).rules;
+    for (const part of [".tl-track-playhead", ".tl-track-dock", ".tl-track-notch", ".tl-run-dot"]) {
+      const sliding = rules.filter((rule) => rule.selector.includes(part) && "transition" in rule.declarations);
+      expect(sliding.map((rule) => rule.selector), part).toEqual([]);
+    }
+    const layers = rules.find((rule) => rule.selectors.some((selector) => selector.startsWith(".tl-track[data-follow]")))!;
+    expect(layers.declarations["will-change"]).toBe("transform");
+  });
+});
+
 describe("TimelineTrack lanes", () => {
   it("hands the lanes the plot: its left edge, width, scale and the 视窗", () => {
     const view = { start: at(8), end: at(12) };
-    setup({ view, spotlightKey: "app:browser", hoverKey: "app:editor", durationFormat: "hours_minutes" });
+    const { hover } = watchedHover();
+    setup({ view, spotlightKey: "app:browser", hover, durationFormat: "hours_minutes" });
     const props = lanes.last!;
     expect(props.plotLeft).toBe(176);
     expect(props.width).toBe(PLOT_WIDTH);
@@ -930,23 +1351,24 @@ describe("TimelineTrack lanes", () => {
     expect(props.scale(at(10))).toBe(PLOT_WIDTH / 2);
     expect(props.t).toBe(at(9, 30));
     expect(props.spot).toBe("app:browser");
-    expect(props.hoverKey).toBe("app:editor");
+    expect(props.hover).toBe(hover);
     expect(props.count).toBe(5);
     expect(props.durationFormat).toBe("hours_minutes");
   });
 
-  it("passes the lanes' hover, spotlight and seeks on to the page", () => {
-    const onHoverKey = vi.fn();
+  it("passes the lanes' hover and spotlight on to the page, and gives them nothing to seek", () => {
+    const { hover, told: onHoverKey } = watchedHover();
     const onSpotlight = vi.fn();
-    const { onPlayheadChange } = setup({ day: fixture({ generatedAt: at(15) }), onHoverKey, onSpotlight });
+    setup({ day: fixture({ generatedAt: at(15) }), hover, onSpotlight });
     act(() => {
-      lanes.last!.onHover("app:editor");
+      lanes.last!.hover.set("app:editor", "track");
       lanes.last!.onSpot("app:browser");
-      lanes.last!.onSeek(at(16));
     });
     expect(onHoverKey).toHaveBeenLastCalledWith("app:editor");
+
     expect(onSpotlight).toHaveBeenLastCalledWith("app:browser");
-    expect(onPlayheadChange).toHaveBeenLastCalledWith(at(15));
+    // Over the lanes the line follows the pointer like anywhere else on the track: they seek nothing.
+    expect("onSeek" in lanes.last!).toBe(false);
   });
 
   it("drops a spotlight on a software the day does not have", () => {
@@ -981,13 +1403,8 @@ describe("TimelineTrack motion", () => {
     expect(animate).not.toHaveBeenCalled();
   });
 
-  it("slides the playhead and the card only when nothing is being dragged", () => {
-    const rules = parseRules(trackCss).rules;
-    const slide = rules.find((rule) => rule.selector.startsWith(".tl-track.is-live:not([data-gesture])"));
-    expect(slide?.declarations.transition).toBe("transform var(--slide) var(--ease)");
-    expect(rules.find((rule) => rule.selectors.includes(".tl-track"))?.declarations["--slide"]).toBe("calc(340ms * var(--motion-scale))");
-  });
 });
+
 
 // The ?stress-sized day: 5000 segments. A drag or a wheel tick re-renders the track with the new 视窗; the band is
 // not laid out again (its nodes stay and are only moved), so a step stays cheap.
@@ -1083,6 +1500,30 @@ describe("TimelineTrack on a 5000-segment day", () => {
     expect(median(dragTimes)).toBeLessThan(16);
     expect(median(wheelTimes)).toBeLessThan(16);
   });
+
+  // 这一刻 on: the line follows every pointer move. A move writes the line straight to the DOM; the track renders
+  // again only when the card says something else, and the band is never laid out again.
+  it("keeps a pointer move with 这一刻 on to moving the line", () => {
+    document.documentElement.dataset.motion = "reduced";
+    const day = buildDay(stressSpec());
+    const view = { start: T0 + 11 * HOUR, end: T0 + 12 * HOUR };
+    const { container } = render(<TimelineTrack day={day} view={view} onViewChange={() => {}} playhead={T0 + 11.5 * HOUR} onPlayheadChange={() => {}} follow />);
+    const root = container.querySelector<HTMLElement>(".tl-track")!;
+    const first = container.querySelector("[data-mark]");
+    const times: number[] = [];
+    icons.renders = 0;
+    for (let step = 0; step < 200; step += 1) {
+      const begin = performance.now();
+      fireEvent.pointerMove(root, { clientX: 100 + step * 4, clientY: 100 });
+      times.push(performance.now() - begin);
+    }
+    expect(container.querySelector("[data-mark]")).toBe(first);
+    const sorted = times.slice().sort((a, b) => a - b);
+    const median = sorted[Math.floor(sorted.length / 2)];
+    console.log(`stress day, 这一刻 on at 1小时: pointer move median ${median.toFixed(2)} ms, max ${sorted[sorted.length - 1].toFixed(2)} ms, icons rendered ${icons.renders} (jsdom)`);
+    expect(median).toBeLessThan(16);
+  });
+
 });
 
 // The close-in tiles print the name in a fixed dark ink. In the dark theme a tile is 74% of its colour over the
