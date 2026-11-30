@@ -218,11 +218,11 @@ describe("TimelineLedger look", () => {
 });
 
 describe("TimelineLedger summary lines", () => {
-  it("counts the switches with the commonest pairs, and the longest continuous 专注", () => {
+  it("counts the switches with the commonest pairs, and the longest continuous 活跃", () => {
     setup();
     expect(footLines()).toEqual([
       "切换 5 次 · 最常见：编辑器 ⇄ 浏览器 3 次",
-      "最长一段连续专注：编辑器 09:00–10:00，1.0小时 · 浏览器 10:00–10:30，0.5小时 · 聊天 12:00–12:30，0.5小时",
+      "最长连续活跃：编辑器 09:00–10:00，1.0小时 · 浏览器 10:00–10:30，0.5小时 · 聊天 12:00–12:30，0.5小时",
     ]);
   });
 
@@ -242,7 +242,7 @@ describe("TimelineLedger summary lines", () => {
     ]);
   });
 
-  it("writes only the count without pairs and leaves out an empty 专注 line", () => {
+  it("writes only the count without pairs and leaves out an empty 活跃 line", () => {
     setup({ view: { start: at(11, 30), end: at(12) } });
     expect(footLines()).toEqual(["切换 1 次"]);
   });
@@ -412,6 +412,40 @@ describe("TimelineLedger top five", () => {
     setupMany({ day: manyDay("collected", undefined, 6), spotlightKey: "app:s6" });
     expect(shownKeys()).toEqual(["app:s1", "app:s2", "app:s3", "app:s4", "app:s6"]);
     expect(ledgerKey()).toHaveAccessibleName("展开其他 1 个");
+  });
+
+  it("shows four rows in a short window (the lanes' query), swapping a spotlit one in for the fourth, live", () => {
+    const original = window.matchMedia;
+    const listeners = new Set<() => void>();
+    let short = true;
+    window.matchMedia = ((query: string) => ({
+      get matches() {
+        return query === "(max-height: 820px)" && short;
+      },
+      media: query,
+      addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+    })) as unknown as typeof window.matchMedia;
+    try {
+      const { rerender, props } = setupMany();
+      expect(shownKeys()).toEqual(manyKeys.slice(0, 4));
+      expect(ledgerKey()).toHaveAccessibleName("展开其他 4 个");
+      rerender(<TimelineLedger {...props} spotlightKey="app:s7" />);
+      expect(shownKeys()).toEqual(["app:s1", "app:s2", "app:s3", "app:s7"]);
+      expect(ledgerKey()).toHaveAccessibleName("展开其他 4 个");
+      short = false;
+      act(() => listeners.forEach((listener) => listener()));
+      expect(shownKeys()).toEqual(["app:s1", "app:s2", "app:s3", "app:s4", "app:s7"]);
+      expect(ledgerKey()).toHaveAccessibleName("展开其他 3 个");
+      cleanup();
+      short = true;
+      // Five rows fold in a short window: four and 「展开其他 1 个」.
+      setupMany({ day: manyDay("collected", undefined, 5) });
+      expect(shownKeys()).toEqual(keysOf(4));
+      expect(ledgerKey()).toHaveAccessibleName("展开其他 1 个");
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it("keeps the top five when the first row is spotlit", () => {

@@ -124,6 +124,24 @@ describe("TimelineReplay readout", () => {
     expect(drawn.querySelector(`linearGradient[id="${headFill}"]`)).toBeTruthy();
   });
 
+  it("says 这一天没有记录 on a day without any record, as the main view does, before collection or after", () => {
+    for (const status of ["collected", "before_collection"] as const) {
+      setup({ day: timelineFixture({ status, empty: true }) });
+      settle();
+      expect(document.querySelector(".tl-rp-hub-name")?.textContent).toBe("这一天没有记录");
+      expect(document.querySelector(".tl-rp-s-focus .tl-rp-swap-now")?.textContent).toBe("这一天没有记录");
+      expect(screenText()).not.toContain("逐段记录");
+      cleanup();
+    }
+  });
+
+  it("keeps 这一天还没有逐段记录 for a day with records before per-segment collection", () => {
+    setup({ day: timelineFixture({ status: "before_collection" }) });
+    settle();
+    expect(document.querySelector(".tl-rp-hub-name")?.textContent).toBe("这一天还没有逐段记录");
+    expect(document.querySelector(".tl-rp-s-focus .tl-rp-swap-now")?.textContent).toBe("这一天还没有逐段记录");
+  });
+
   it("follows the duration format", () => {
     render(<TimelineReplay day={timelineFixture()} durationFormat="hours_minutes" initialT={at(10, 48)} onClose={vi.fn()} />);
     settle();

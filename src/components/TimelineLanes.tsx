@@ -51,6 +51,7 @@ import { useFrameView } from "../timeline/useFrameView";
 import { edgeOf, glide, scrollBack, scrollerOf, type Glide } from "./foldGlide";
 import { LaneStrip, type LaneStripSeg, type LaneTier } from "./LaneStrip";
 import { SoftwareIcon } from "./SoftwareIcon";
+import { useShortWindow } from "./TimelineTrackParts";
 import "./TimelineLanes.css";
 
 export interface TimelineLanesProps {
@@ -98,7 +99,6 @@ export const LANE_ROW_HEIGHT: Record<"regular" | "compact", Record<LaneTier, num
   compact: { top: 22, window: 18, background: 16 },
 };
 const ICON_SIZE: Record<LaneTier, number> = { top: 16, window: 14, background: 12 };
-const COMPACT_QUERY = "(max-height: 820px)";
 /** The pointer picks a block this far outside its edges too, px (a 2px block is hard to hit). */
 const REACH = 3;
 /** A drag along the rows starts after this much movement, px. */
@@ -115,7 +115,7 @@ const DISSOLVE_MS = 120;
 const NO_SEGS: PxSeg[] = [];
 
 // ---------------------------------------------------------------------------------------------------------------
-// The theme and the window height, followed live
+// The theme, followed live (the window height: useShortWindow, shared with the track and the ledger)
 
 function watchTheme(onChange: () => void): () => void {
   const observer = new MutationObserver(onChange);
@@ -126,19 +126,6 @@ function watchTheme(onChange: () => void): () => void {
 /** The theme painted on <html>, followed live. */
 export function usePaintedTheme(): ThemeId {
   return useSyncExternalStore(watchTheme, paintedTheme, () => "dark");
-}
-
-function watchCompact(onChange: () => void): () => void {
-  if (typeof window.matchMedia !== "function") return () => {};
-  const media = window.matchMedia(COMPACT_QUERY);
-  media.addEventListener("change", onChange);
-  return () => media.removeEventListener("change", onChange);
-}
-
-const compactNow = () => typeof window.matchMedia === "function" && window.matchMedia(COMPACT_QUERY).matches;
-
-function useCompact(): boolean {
-  return useSyncExternalStore(watchCompact, compactNow, () => false);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -315,7 +302,7 @@ interface SegEntry {
 // The list
 
 export function TimelineLanes({ day, view, scale, plotLeft, width, t, spot, hoverKey, onHover, onSpot, onSeek, count }: TimelineLanesProps) {
-  const heights = LANE_ROW_HEIGHT[useCompact() ? "compact" : "regular"];
+  const heights = LANE_ROW_HEIGHT[useShortWindow() ? "compact" : "regular"];
   const exact = view.end - view.start <= 2 * HOUR;
   const runOnly = day.status === "before_collection";
   const [open, setOpen] = useState<Open>(0);

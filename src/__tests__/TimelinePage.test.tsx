@@ -437,6 +437,15 @@ describe("TimelinePage 回放", () => {
     for (const selector of [".timeline-page", ".tl-stack"]) expect(own(selector)).toContainEqual(expect.objectContaining({ transition: "none" }));
   });
 
+  it("spaces the hero, the track and the ledger 14px apart, 10px in a short window, as the approved mock", () => {
+    const gaps = (atRules: string[]) =>
+      allRules()
+        .filter((rule) => rule.atRules.join() === atRules.join() && rule.selectors.includes(".tl-view-track") && rule.declarations.gap)
+        .map((rule) => rule.declarations.gap);
+    expect(gaps([])).toEqual(["14px"]);
+    expect(gaps(["@media (max-height: 820px)"])).toEqual(["10px"]);
+  });
+
   it("ignores the key while already on the way", async () => {
     renderPage();
     await flush();

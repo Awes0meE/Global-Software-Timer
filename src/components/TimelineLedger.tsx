@@ -19,6 +19,7 @@ import { colorProperty } from "../timeline/palette";
 import { useFrameView } from "../timeline/useFrameView";
 import { edgeOf, glide, scrollBack, scrollerOf, type Glide } from "./foldGlide";
 import { SoftwareIcon } from "./SoftwareIcon";
+import { useShortWindow } from "./TimelineTrackParts";
 import "./TimelinePanels.css";
 
 export interface TimelineLedgerProps {
@@ -44,8 +45,8 @@ export interface TimelineLedgerProps {
 
 const BEFORE_COLLECTION_HINT = "这一天还没窗口记录，运行含后台运行";
 
-/** How many rows the closed table shows. */
-const TOP = 5;
+/** How many rows the closed table shows: as many as the lanes, so in a short window (1180×760) its key stays in view. */
+const TOP = { regular: 5, short: 4 } as const;
 /** Opening, as the lanes: the new rows cascade in over at most this long, ms, one at most this far after the one above. */
 const CASCADE_MS = 240;
 const CASCADE_STEP_MS = 26;
@@ -58,14 +59,14 @@ const LEAVE_SHARE = 0.5;
 const DISSOLVE_MS = 120;
 
 /**
- * The rows the closed table shows: the first five, or, when the spotlit software ranks lower, the first four and
- * its row (the lanes' rule, so a spotlight is never hidden).
+ * The rows the closed table shows: the first `count`, or, when the spotlit software ranks lower, the first
+ * `count - 1` and its row (the lanes' rule, so a spotlight is never hidden).
  */
-function topRows(rows: LedgerRow[], spot: string | null): LedgerRow[] {
-  if (rows.length <= TOP) return rows;
-  const top = rows.slice(0, TOP);
+function topRows(rows: LedgerRow[], spot: string | null, count: number): LedgerRow[] {
+  if (rows.length <= count) return rows;
+  const top = rows.slice(0, count);
   const spotRow = spot === null || top.some((row) => row.key === spot) ? undefined : rows.find((row) => row.key === spot);
-  return spotRow ? [...rows.slice(0, TOP - 1), spotRow] : top;
+  return spotRow ? [...rows.slice(0, count - 1), spotRow] : top;
 }
 
 /** What follows the table and moves with the panel's edge: the key and the lines in the panel, anything after it. */
@@ -84,11 +85,11 @@ const Chevron = () => (
 
 /**
  * 视窗台账: a table of the software in the view (软件 / 专注 / 其中活跃 / 窗口 / 切换进入; before per-segment
- * collection 软件 / 运行), the view's range in the title, and under it the 切换 and 最长一段连续专注 lines. A
+ * collection 软件 / 运行), the view's range in the title, and under it the 切换 and 最长连续活跃 lines. A
  * row's click spotlights its software. Each row has a bar in its software's colour (the page's palette): its
  * 专注 against the row with the most, the 其中活跃 part solid (before collection: 运行, all solid).
  *
- * The table shows the first five rows (`topRows`); 「展开其他 N 个」 under them opens every row and reads 「收起」.
+ * The table shows the first five rows, four in a short window as the lanes (`topRows`); 「展开其他 N 个」 under them opens every row and reads 「收起」.
  * The open state is for the visit only, not stored: another 视窗 keeps it, another date starts closed. Opening
  * lets the new rows cascade in while the panel grows; closing is quicker, and when the page is scrolled further
  * than the shorter page allows, it scrolls back over the closing instead of jumping after it. Rows move by
@@ -109,6 +110,7 @@ export function TimelineLedger({
   const switches = useMemo(() => switchSummary(day, a, b), [day, a, b]);
   const blocks = useMemo(() => longestActiveBlocks(day, a, b), [day, a, b]);
   const duration = (seconds: number) => formatDurationZh(seconds, durationFormat);
+  const top = useShortWindow() ? TOP.short : TOP.regular;
 
   // Open or closed, for the date it was set on: a new date starts closed, and so does coming back to this one.
   const [fold, setFold] = useState({ open: false, date: day.date });
@@ -233,7 +235,7 @@ export function TimelineLedger({
       return;
     }
     const nodes = rowNodes();
-    const kept = new Set(topRows(ledger.rows, spotlightKey).map((row) => row.key));
+    const kept = new Set(topRows(ledger.rows, spotlightKey, top).map((row) => row.key));
     const keptCount = nodes.filter((node) => kept.has(keyOf(node))).length;
     const delta =
       nodes.length > keptCount && keptCount > 0
@@ -285,7 +287,7 @@ export function TimelineLedger({
     void Promise.all([...made.map((animation) => animation.finished), glided?.done]).then(end, end);
   };
 
-  // The key goes when the 视窗 holds five rows or fewer (the open state stays, as for any other 视窗). If it had
+  // The key goes when the 视窗 holds no more rows than the closed table shows (the open state stays, as for any other 视窗). If it had
   // the focus, the focus moves to the last row instead of falling to the page. React lets go of the ref while the
   // key is still in the document, so the focus can still be seen there.
   const keyNode = useRef<HTMLButtonElement | null>(null);
@@ -312,8 +314,8 @@ export function TimelineLedger({
   const most = Math.max(1, ...ledger.rows.map(barOf));
   // The other rows step back only while the spotlit software has a row in the 视窗.
   const spotInView = spotlightKey !== null && ledger.rows.some((row) => row.key === spotlightKey);
-  const shownRows = open ? ledger.rows : topRows(ledger.rows, spotlightKey);
-  const foldable = ledger.rows.length > TOP;
+  const shownRows = open ? ledger.rows : topRows(ledger.rows, spotlightKey, top);
+  const foldable = ledger.rows.length > top;
 
   return (
     <section ref={panelRef} className={`panel tl-ledger${spotInView ? " has-spot" : ""}`} aria-labelledby="tl-ledger-title">
@@ -424,7 +426,7 @@ export function TimelineLedger({
           </p>
           {blocks && blocks.length > 0 && (
             <p>
-              最长一段连续专注：
+              最长连续活跃：
               {blocks.map((block, index) => (
                 <Fragment key={`${block.key}@${block.start}`}>
                   {index > 0 && " · "}

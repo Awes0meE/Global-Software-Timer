@@ -783,6 +783,17 @@ describe("dockAt", () => {
   const day = mainDay();
   const items = (t: number, source = day) => dockAt(source, t).items.map((item) => [item.key, item.tier]);
 
+  it("reads 这一天没有记录 on a day without any record, whatever its status, and the future as the future", () => {
+    for (const status of ["collected", "collection_started", "before_collection"] as const) {
+      const empty = parseTimeline(summary({ status, collectionStartedAt: at(10) }));
+      expect(dockAt(empty, at(10, 30)).line1).toBe("这一天没有记录");
+      expect(dockAt(empty, at(9)).line1).toBe("这一天没有记录");
+    }
+    const today = parseTimeline(summary({ generatedAt: at(12) }));
+    expect(dockAt(today, at(11)).line1).toBe("这一天没有记录");
+    expect(dockAt(today, at(13)).line1).toBe("还没到这个时刻");
+  });
+
   it("orders focus, then window, then background, each by the day's focus", () => {
     const dock = dockAt(day, at(9, 5));
     expect(dock.status).toBe("focus");

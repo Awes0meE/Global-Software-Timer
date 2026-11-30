@@ -778,7 +778,9 @@ let lastDock: { day: TimelineDay; t: number; state: DockState } | null = null;
 /** What the dock shows at t: icons by tier and the two readout lines. Asked twice in a row, the same object. */
 export function dockAt(day: TimelineDay, t: number): DockState {
   if (lastDock && lastDock.day === day && lastDock.t === t) return lastDock.state;
-  const state = computeDock(day, t);
+  const computed = computeDock(day, t);
+  // A day without any record says so, as the main view does (TimelineDayPanel), not why one instant is blank.
+  const state = computed.status !== "future" && isEmptyDay(day) ? { ...computed, line1: "这一天没有记录" } : computed;
   lastDock = { day, t, state };
   return state;
 }

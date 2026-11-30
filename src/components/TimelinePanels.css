@@ -403,6 +403,11 @@
     padding-bottom: 12px;
   }
 
+  /* As the approved mock: 10px between the hero, the track and the ledger, not 14px. */
+  .tl-view-track {
+    gap: 10px;
+  }
+
   .tl-day-panel .panel-head,
   .tl-ledger .panel-head {
     min-height: 38px;
