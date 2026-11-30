@@ -35,9 +35,9 @@ $$
 | **运行** | 软件的进程在跑，有没有窗口都算 | `usage_sessions` | 概览表格的累计 / 今天、概览导出、打开次数和单次时长 |
 | **窗口** | 软件开着任务栏上看得见的窗口，不管有没有选中；时间轴上专注的时间也算窗口 | `daily_software_runtime_usage.foreground_seconds`；时间轴另读 `timeline_window_spans` 并上专注 | 软件页、统计页（开着没用）、导出、软件来去、时间轴 |
 | **后台** | 没有窗口、进程还在跑；右下角有没有图标都算后台 | `daily_software_runtime_usage.background_seconds`；后台页另读 `daily_background_usage` | 软件页、统计导出、后台页 |
-| **专注** | 窗口被选中、在最前面的时间，挂机也算 | `daily_software_focus_usage.focused_seconds` | 软件页、区间排行、开着没用、里程碑、使用天数、成就海报 |
+| **专注** | 窗口被选中、在最前面的时间，挂机也算 | `daily_software_focus_usage.focused_seconds`；时间轴读 `timeline_segments` | 软件页、区间排行、开着没用、里程碑、使用天数、成就海报、时间轴 |
 | **活跃**（软件） | 专注里，5 分钟内有键盘或鼠标操作的部分；和整机的活跃是同一个意思 | `daily_app_usage.active_seconds`（按 `app_id`，经 `software_identity_members` 归到软件） | 概览的最常用、今日分布、往日的当日活跃 |
-| **挂机** | 专注里，5 分钟以上没有键鼠操作的部分 | 专注减活跃，不另外采集 | 还没上界面，留给之后的版本 |
+| **挂机** | 专注里，5 分钟以上没有键鼠操作的部分 | 专注减活跃，不另外采集；时间轴读逐段记录里 `is_active = false` 的段 | 时间轴（v0.5.0 起）：墨水屏的挂机、专注带上的斜纹、软件轨道的挂机层级、回放页的挂机和镂空的条 |
 
 后台页只列后台里「右下角也没有图标」的那部分程序，名字仍叫后台。
 

@@ -19,6 +19,8 @@ Global Software Timer v0.4.10 is local-first.
 
 To tell windowed, tray and background apps apart, GST reads window styles and class names, process command lines (checked in memory for helper flags such as `--type=`, never stored), and the executable paths Windows lists under `HKCU\Control Panel\NotifyIconSettings`. It does not read window titles or tray icon tooltips.
 
+From v0.5.0, focus is credited only while the foreground window can be seen. For that one window GST also checks whether it is visible, minimized or cloaked by Windows, and its size; a hidden, minimized, cloaked or at most 1-pixel window counts as no software's focus. These checks happen in memory at each sample and are not stored; the window title is still not read.
+
 ## What v0.4.10 does not record
 
 - Window titles
@@ -47,13 +49,14 @@ Since v0.2.4, GST also saves software icons to disk, so they are not read from e
 
 ## Timeline segments
 
-Since v0.3.1, GST also keeps a local timeline of when recorded time happened, not only daily totals, for a future `时间轴` page. No page shows it yet.
+Since v0.3.1, GST also keeps a local timeline of when recorded time happened, not only daily totals. From v0.5.0 the `时间轴` page and its `回放` view show it, one day at a time.
 
 - Location: the same local SQLite database as the other records.
 - Contents: stretches of recorded time, sampled every 5 seconds. Each stretch stores its start and end time, the identity key of the software that had the foreground focus, and whether the computer was active. The key is empty when no tracked software had the focus. Each stretch also has a technical reason code for why it began: the app started, a long gap, a clock change, local midnight, a focus change or an activity change.
 - Window time: for each software identity, the stretches in which it had a taskbar or Alt+Tab window. GST only checks whether such a window exists. It does not read window titles and does not record which window it was. Each window stretch has the same kind of technical reason code, or notes that a window appeared.
 - It contains no window titles, document names, webpage titles, keystrokes or mouse coordinates. Hidden software is still recorded, as in the daily totals; hiding only changes what pages show.
 - Retention: kept permanently on this computer. Nothing is cleaned up automatically, exported or uploaded.
+- The `时间轴` page (v0.5.0) adds no new collection and writes nothing: it reads these stretches, the running sessions, software names and the hidden marks through the app's read-only database connection, like the `统计` and `成就` pages. Its `包含隐藏软件` switch, the day it shows and its other view choices are not saved. A heatmap day on `成就` opens that day's timeline the same way.
 
 ## Exports and backups
 
