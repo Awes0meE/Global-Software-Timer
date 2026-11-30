@@ -218,6 +218,12 @@ v0.4.10 additionally includes:
 
 - Hotfix: `migrate()` ensures the in-place `daily_software_runtime_usage` columns (including `tray_seconds`) on every start, not only when building a database from version 0. A column added without a schema bump must be added on this path and tested against a database built by the previous release.
 
+<<<<<<< HEAD
+v0.4.11 additionally includes:
+
+- Fix: the `后台` past-day strip reads `当日 CPU 时间`, `当日出现`, `峰值进程数`, `峰值内存`. `峰值进程数` replaces `当日后台时长`, which added up every background software's running time into some two thousand hours. Never add up per-software durations into one figure: software run at the same time, so the total is no length of time. Frontend only; no tracking, metric or schema change (still schema 3).
+>>>>>>> origin/main
+
 v0.5.0 additionally includes:
 
 - The `时间轴` page: one day to the second from `get_timeline_summary` (v0.3.1), with its own day on the shared `DateControl` (never persisted; the sidebar opens today) and zoom keys `自动` (default) / `24小时` / `6小时` / `1小时` / `10分钟` in the header. An e-ink hero holds the `回放` key and the whole-day readings `最长连续专注`, `专注软件`, `挂机`, `切换`; then the 专注 band (挂机 as a faint 45° twill), per-software lanes (未运行 / 运行 / 挂机 / 活跃, top 5 or 4 in a short window, `展开其他窗口 N 个`, `展开后台 N 个`), and the `视窗台账` (top 5 or 4, `展开其他 N 个`, footnotes `切换` and `最长连续活跃`). The `这一刻` tick box (off by default) makes the line and the `这一刻` card follow the pointer; hover draws `--tl-frame`, a click spotlights a software until a click elsewhere or `Esc`.
@@ -227,7 +233,7 @@ v0.5.0 additionally includes:
 - Display rule (timeline only, `docs/time-naming.md`): 专注 also counts as 窗口 on the timeline; the `软件` page, daily tables, `统计` and exports still count taskbar windows only. 挂机 (专注 − 活跃) is on screen for the first time.
 - Tracking change: 专注 is not credited while the foreground window is hidden, minimized, cloaked or at most 1 px wide or high (`window_info::classify_foreground_window`); that tick has no focus identity, recorded and active time are unchanged. New records only; old data is untouched. Only window state and size are read, never titles; keep `PRIVACY.md` in step.
 - No schema change (still schema 3), no new plugin, no network access. Binding decisions: `docs/superpowers/specs/2026-11-29-timeline-ui-redesign-design.md` (look, replay, transition, wording) over `docs/superpowers/specs/2026-11-22-timeline-page-design.md` (data, readings, blanks, hidden software).
-
+=======
 v0.1 excludes:
 
 - macOS implementation.

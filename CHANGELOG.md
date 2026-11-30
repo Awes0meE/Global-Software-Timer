@@ -16,6 +16,10 @@
 - Days from before the per-segment records (v0.3.1) show only which software ran, without 专注, 活跃 or 窗口; a day without any record says `这一天没有记录`. Today's timeline refreshes every minute without moving the 视窗, the line or the spotlight.
 - The page only reads the existing `get_timeline_summary` command: no new collection, no schema change (still schema 3), no new plugin and no network access.
 
+## v0.4.11 - 2026-11-29
+
+- Fix: on the `后台` page, a past day's strip showed `当日后台时长` as some two thousand hours. It added up the background time of every background software of that day (about 150 of them, some 14 hours each), and that total is no length of time. The strip shows `峰值进程数` there instead: each software's highest process count of the day, added up like `峰值内存` beside it, and explained in the same `?` bubble. The `当日后台时长` column of the table, one figure per software, is unchanged, and so is what GST records.
+
 ## v0.4.10 - 2026-11-28
 
 - Fix: after updating to v0.4.9 from an earlier version, GST recorded nothing. v0.4.9 added the `tray_seconds` column only when it built a new database, so a database carried over from v0.4.8 or earlier never got it, and every recording step failed on the missing column and was rolled back. GST now adds the column at every start when it is missing, so updating to v0.4.10 makes recording work again. The time between the update to v0.4.9 and the update to v0.4.10 was not recorded and cannot be recovered; everything recorded before it is intact. A new database (a fresh install of v0.4.9) was not affected.

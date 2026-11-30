@@ -303,7 +303,7 @@ describe("BackgroundPage", () => {
     // Date-neutral: the same words fit today and a past day.
     expect(bubble).toHaveTextContent("内存：运行中的进程显示当前占用，其余显示当日峰值。");
     // A past day's 峰值内存 reading adds up each software's own peak, which need not coincide.
-    expect(bubble).toHaveTextContent("往日的峰值内存是各软件当日峰值之和，这些峰值不一定同时出现。");
+    expect(bubble).toHaveTextContent("往日的峰值进程数和峰值内存是各软件当日峰值之和，这些峰值不一定同时出现。");
     expect(bubble).not.toHaveTextContent(/今日|今天/);
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -353,7 +353,7 @@ describe("BackgroundPage", () => {
     expect([...strip!.querySelectorAll(".background-reading > span")].map((label) => label.textContent)).toEqual([
       "当日 CPU 时间",
       "当日出现",
-      "当日后台时长",
+      "峰值进程数",
       "峰值内存",
     ]);
     expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
@@ -523,13 +523,13 @@ describe("BackgroundPage", () => {
     expect(pastBackgroundReadings(pastSummary)).toEqual([
       { label: "当日 CPU 时间", value: "2分钟" },
       { label: "当日出现", value: "2 个" },
-      { label: "当日后台时长", value: "2.0小时" },
+      { label: "峰值进程数", value: "5 个" },
       { label: "峰值内存", value: "2.1 GB" },
     ]);
     expect(pastBackgroundReadings({ ...pastSummary, rows: [] }).map((reading) => reading.value)).toEqual([
       "0秒",
       "0 个",
-      "0.0小时",
+      "0 个",
       "0 MB",
     ]);
   });
