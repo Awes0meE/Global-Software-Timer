@@ -152,6 +152,19 @@ function Get-GstNewestReleaseVersion {
     return $newest
 }
 
+# A property of a parsed JSON object, or $null when the object is $null or has no such property. Reads every
+# optional field, so a missing one is absent rather than an error under a caller's Set-StrictMode -Version Latest.
+function Get-GstProperty {
+    param(
+        [AllowNull()] $Object,
+        [Parameter(Mandatory = $true)] [string] $Name
+    )
+    if ($null -eq $Object) { return $null }
+    $property = $Object.PSObject.Properties[$Name]
+    if (-not $property) { return $null }
+    return $property.Value
+}
+
 # Differences between two updater manifests: the version, and per platform its url, size and signature. Empty
 # when latest-beta.json is exactly the manifest published with that version's release.
 function Compare-GstManifest {
@@ -160,15 +173,15 @@ function Compare-GstManifest {
         [Parameter(Mandatory = $true)] $Release
     )
     $differences = @()
-    if ([string] $Channel.version -cne [string] $Release.version) { $differences += 'version' }
+    if ([string] (Get-GstProperty $Channel 'version') -cne [string] (Get-GstProperty $Release 'version')) { $differences += 'version' }
+    $ourPlatforms = Get-GstProperty $Channel 'platforms'
+    $theirPlatforms = Get-GstProperty $Release 'platforms'
     foreach ($platform in @('windows-x86_64', 'windows-x86_64-nsis', 'windows-x86_64-msi')) {
-        $ours = $null
-        $theirs = $null
-        if ($Channel.platforms) { $ours = $Channel.platforms.$platform }
-        if ($Release.platforms) { $theirs = $Release.platforms.$platform }
+        $ours = Get-GstProperty $ourPlatforms $platform
+        $theirs = Get-GstProperty $theirPlatforms $platform
         if (-not $ours -or -not $theirs) { $differences += "$platform missing"; continue }
         foreach ($field in @('url', 'size', 'signature')) {
-            if ([string] $ours.$field -cne [string] $theirs.$field) { $differences += "$platform $field" }
+            if ([string] (Get-GstProperty $ours $field) -cne [string] (Get-GstProperty $theirs $field)) { $differences += "$platform $field" }
         }
     }
     return $differences
@@ -228,12 +241,14 @@ function Get-GstChannelManifest {
     $path = Save-GstReleaseAsset -Tag 'beta-channel' -Name 'latest-beta.json' -Directory $Directory
     if ($path) {
         $manifest = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
-        Split-GstVersion $manifest.version | Out-Null
-        return [pscustomobject]@{ Exists = $true; Version = [string] $manifest.version; FromManifest = $true; Path = $path }
+        $manifestVersion = [string] (Get-GstProperty $manifest 'version')
+        if (-not $manifestVersion) { throw 'latest-beta.json on beta-channel has no version' }
+        Split-GstVersion $manifestVersion | Out-Null
+        return [pscustomobject]@{ Exists = $true; Version = $manifestVersion; FromManifest = $true; Path = $path }
     }
     $list = Invoke-GstGh release list --exclude-drafts --limit 200 --json tagName
     if ($list.ExitCode -ne 0) { throw "Could not list the releases: $($list.Text)" }
-    $tags = @(($list.Text | ConvertFrom-Json) | ForEach-Object { [string] $_.tagName })
+    $tags = @(($list.Text | ConvertFrom-Json) | ForEach-Object { [string] (Get-GstProperty $_ 'tagName') })
     $newest = Get-GstNewestReleaseVersion -Tags $tags -Exclude $ExcludeTag
     return [pscustomobject]@{ Exists = $true; Version = $newest; FromManifest = $false; Path = $null }
 }

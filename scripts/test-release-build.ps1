@@ -1,4 +1,6 @@
 $ErrorActionPreference = 'Stop'
+# check.ps1 calls this under StrictMode and release-build.ps1 sets it too, so the tests run under it as well.
+Set-StrictMode -Version Latest
 $scripts = $PSScriptRoot
 $fixture = Join-Path ([System.IO.Path]::GetTempPath()) ('gst-release-test-' + [guid]::NewGuid().ToString('N'))
 $fixtureScripts = Join-Path $fixture 'scripts'
@@ -153,6 +155,10 @@ try {
         throw 'A manifest without platforms matched'
     }
     if (@(Compare-GstManifest (New-TestManifest '0.5.0-beta.1' 6 'sig-a') $published) -notcontains 'version') { throw 'Versions not compared' }
+    $unsigned = New-TestManifest '0.5.0-beta.2' 6 'sig-a'
+    $unsigned.platforms.'windows-x86_64-msi' = [pscustomobject]@{ url = 'https://example.invalid/v0.5.0-beta.2/x.msi'; size = 7 }
+    if ((@(Compare-GstManifest $unsigned $published) -join ',') -ne 'windows-x86_64-msi signature') { throw 'A platform without a signature matched' }
+    if (@(Compare-GstManifest ([pscustomobject]@{ platforms = $published.platforms }) $published) -notcontains 'version') { throw 'A manifest without a version matched' }
     'PASS: manifest comparison'
 
     # Reading releases through gh: a missing release or file is an answer, any other gh failure stops the
