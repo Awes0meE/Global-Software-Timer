@@ -105,32 +105,102 @@ try {
     }
     'PASS: MSI version derivation'
 
-    # Reading the beta channel: a missing release or file is an answer, any other gh failure stops the publish.
+    # What the publish job does with latest-beta.json.
+    foreach ($case in @(
+            @('beta', $false, $null, '0.5.0-beta.1', 'create'),
+            @('stable', $false, $null, '0.4.12', 'skip'),
+            @('beta', $true, '', '0.5.0-beta.1', 'upload'),
+            @('beta', $true, '0.5.0-beta.1', '0.5.0-beta.2', 'upload'),
+            @('stable', $true, '0.5.0-beta.3', '0.5.0', 'upload'),
+            @('beta', $true, '0.5.0', '0.5.1-beta.1', 'upload'),
+            @('beta', $true, '0.5.0-beta.2', '0.5.0-beta.2', 'skip'),
+            @('stable', $true, '0.5.0', '0.5.0', 'skip'),
+            @('stable', $true, '0.5.0-beta.1', '0.4.12', 'skip'),
+            @('beta', $true, '0.5.0-beta.2', '0.5.0-beta.1', 'refuse'),
+            @('beta', $true, '0.5.0', '0.5.0-beta.3', 'refuse')
+        )) {
+        $action = Get-GstChannelAction -Kind $case[0] -Exists $case[1] -Current $case[2] -Candidate $case[3]
+        if ($action -ne $case[4]) { throw "Channel action for $($case -join ' ') is $action" }
+    }
+    foreach ($case in @(@('0.5.0', 'stable'), @('0.5.0-beta.2', 'beta'))) {
+        if ((Get-GstVersionKind $case[0]) -ne $case[1]) { throw "Version kind of $($case[0])" }
+    }
+    'PASS: channel action'
+
+    # A lost latest-beta.json falls back to the newest published release other than the one being published.
+    $tags = @('v0.4.11', 'v0.5.0-beta.2', 'beta-channel', 'v0.5.0-beta.10', 'v0.4.9', 'archive/x', 'vnext')
+    if ((Get-GstNewestReleaseVersion -Tags $tags) -ne '0.5.0-beta.10') { throw 'Newest release version' }
+    if ((Get-GstNewestReleaseVersion -Tags $tags -Exclude 'v0.5.0-beta.10') -ne '0.5.0-beta.2') { throw 'Newest release version without its own tag' }
+    if ($null -ne (Get-GstNewestReleaseVersion -Tags @('beta-channel'))) { throw 'A release version from no releases' }
+    'PASS: newest release version'
+
+    # latest-beta.json must be exactly the manifest published with that version's release.
+    function New-TestManifest([string] $version, [int] $size, [string] $signature) {
+        $setup = [pscustomobject]@{ url = "https://example.invalid/v$version/setup.exe"; size = $size; signature = $signature }
+        $msiEntry = [pscustomobject]@{ url = "https://example.invalid/v$version/x.msi"; size = 7; signature = 'msi-sig' }
+        [pscustomobject]@{
+            version = $version
+            platforms = [pscustomobject]@{ 'windows-x86_64' = $setup; 'windows-x86_64-nsis' = $setup; 'windows-x86_64-msi' = $msiEntry }
+        }
+    }
+    $published = New-TestManifest '0.5.0-beta.2' 6 'sig-a'
+    if (@(Compare-GstManifest (New-TestManifest '0.5.0-beta.2' 6 'sig-a') $published).Count -ne 0) { throw 'Equal manifests differ' }
+    $rebuilt = @(Compare-GstManifest (New-TestManifest '0.5.0-beta.2' 9 'sig-b') $published)
+    if (($rebuilt -join ',') -ne 'windows-x86_64 size,windows-x86_64 signature,windows-x86_64-nsis size,windows-x86_64-nsis signature') {
+        throw "Unexpected manifest differences: $($rebuilt -join ',')"
+    }
+    if (@(Compare-GstManifest ([pscustomobject]@{ version = '0.5.0-beta.2' }) $published) -notcontains 'windows-x86_64 missing') {
+        throw 'A manifest without platforms matched'
+    }
+    if (@(Compare-GstManifest (New-TestManifest '0.5.0-beta.1' 6 'sig-a') $published) -notcontains 'version') { throw 'Versions not compared' }
+    'PASS: manifest comparison'
+
+    # Reading releases through gh: a missing release or file is an answer, any other gh failure stops the
+    # publish. Failures come from a real native process writing to stderr, as gh does, under Stop: Windows
+    # PowerShell 5.1 must not turn that into a NativeCommandError.
     function global:gh {
         $verb = "$($args[0]) $($args[1])"
         $answer = $global:gstGh[$verb]
-        if ($verb -eq 'release download' -and $answer -is [string] -and $answer -match '^\d') {
-            $dir = $args[[array]::IndexOf($args, '--dir') + 1]
-            Set-Content -LiteralPath (Join-Path $dir 'latest-beta.json') -Value ('{"version":"' + $answer + '"}')
-            $global:LASTEXITCODE = 0
+        if ($answer -is [string] -and $answer.StartsWith('fail:')) {
+            cmd.exe /c "echo $($answer.Substring(5)) 1>&2 & exit /b 1"
             return
         }
-        if ($answer) { $global:LASTEXITCODE = 1; return $answer }
+        if ($verb -eq 'release download' -and $answer) {
+            $dir = $args[[array]::IndexOf($args, '--dir') + 1]
+            Set-Content -LiteralPath (Join-Path $dir 'latest-beta.json') -Value ('{"version":"' + $answer + '"}')
+        } elseif ($answer) {
+            Write-Output $answer
+        }
         $global:LASTEXITCODE = 0
     }
+    $ErrorActionPreference = 'Stop'
     $channelDir = Join-Path $fixture 'channel'
+    $listed = '[{"tagName":"v0.4.11"},{"tagName":"v0.5.0-beta.1"},{"tagName":"beta-channel"}]'
+    $viewed = '{"tagName":"beta-channel","isDraft":false,"isPrerelease":true}'
+    $lost = @{ 'release view' = $viewed; 'release download' = 'fail:no assets match the file pattern'; 'release list' = $listed }
     foreach ($case in @(
-            @{ view = 'release not found'; download = $null; exists = $false; version = $null },
-            @{ view = $null; download = 'no assets match the file pattern'; exists = $true; version = $null },
-            @{ view = $null; download = '0.5.0-beta.2'; exists = $true; version = '0.5.0-beta.2' }
+            @{ gh = @{ 'release view' = 'fail:release not found' }; exclude = ''; exists = $false; version = $null; manifest = $false },
+            @{ gh = $lost; exclude = 'v0.5.0-beta.3'; exists = $true; version = '0.5.0-beta.1'; manifest = $false },
+            @{ gh = $lost; exclude = 'v0.5.0-beta.1'; exists = $true; version = '0.4.11'; manifest = $false },
+            @{ gh = @{ 'release view' = $viewed; 'release download' = '0.5.0-beta.2' }; exclude = ''; exists = $true; version = '0.5.0-beta.2'; manifest = $true }
         )) {
-        $global:gstGh = @{ 'release view' = $case.view; 'release download' = $case.download }
-        $channel = Get-GstChannelManifest -Directory $channelDir
-        if ($channel.Exists -ne $case.exists -or $channel.Version -ne $case.version) {
-            throw "Unexpected channel for $($case.view) / $($case.download): $($channel.Exists) $($channel.Version)"
+        $global:gstGh = $case.gh
+        $channel = Get-GstChannelManifest -Directory $channelDir -ExcludeTag $case.exclude
+        if ($channel.Exists -ne $case.exists -or $channel.Version -ne $case.version -or $channel.FromManifest -ne $case.manifest) {
+            throw "Unexpected channel: $($channel.Exists) $($channel.Version) $($channel.FromManifest)"
         }
+        if ($case.manifest -and -not (Test-Path -LiteralPath $channel.Path)) { throw 'The channel manifest was not kept' }
+        if ($global:LASTEXITCODE -ne 0) { throw 'A handled gh failure left a failing exit code' }
     }
-    foreach ($failure in @(@{ 'release view' = 'HTTP 502: Bad Gateway' }, @{ 'release view' = $null; 'release download' = 'HTTP 401: Bad credentials' })) {
+    $global:gstGh = @{ 'release view' = '{"tagName":"v0.5.0-beta.2","isDraft":true,"isPrerelease":true}' }
+    if (-not (Get-GstRelease 'v0.5.0-beta.2').isDraft) { throw 'A draft release was not reported as one' }
+    $global:gstGh = @{ 'release view' = 'fail:release not found' }
+    if ($null -ne (Get-GstRelease 'v0.5.0-beta.2')) { throw 'A missing release was found' }
+    foreach ($failure in @(
+            @{ 'release view' = 'fail:HTTP 502: Bad Gateway' },
+            @{ 'release view' = $viewed; 'release download' = 'fail:HTTP 401: Bad credentials' },
+            @{ 'release view' = $viewed; 'release download' = 'fail:no assets match the file pattern'; 'release list' = 'fail:HTTP 500' }
+        )) {
         $global:gstGh = $failure
         $caught = $null
         try { Get-GstChannelManifest -Directory $channelDir | Out-Null } catch { $caught = $_ }
@@ -138,7 +208,7 @@ try {
     }
     Remove-Item Function:\gh
     $global:LASTEXITCODE = 0
-    'PASS: beta channel reading'
+    'PASS: reading releases through gh'
 
     function global:npm.cmd {
         param([string] $verb, [string] $task)
