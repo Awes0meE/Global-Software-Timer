@@ -17,6 +17,7 @@ import {
   Clock3,
   Copy,
   ExternalLink,
+  FlaskConical,
   FolderOpen,
   Info,
   Lightbulb,
@@ -31,6 +32,7 @@ import {
 import packageJson from "../../package.json";
 import { resolveAccent } from "../accent";
 import { getDataSize, type FeedbackLink } from "../api";
+import { HelpPopover } from "./ActiveTimeHelpPopover";
 import { formatFileSize } from "./RestoreDialog";
 import { QQ_GROUP } from "../useFeedbackActions";
 import type {
@@ -89,7 +91,7 @@ interface SettingsPageProps {
   error: string | null;
   theme: ThemePreference;
   themeDisabled: boolean;
-  /** 主题色, 墨水屏配色, 每周起始日, 启动时打开, 减少动画 (spec v0.4.4 §A) and 文字大小. */
+  /** 主题色, 墨水屏配色, 每周起始日, 启动时打开, 减少动画 (spec v0.4.4 §A), 文字大小 and 接收测试版. */
   ui: UiPreferences;
   uiDisabled: boolean;
   /** The 启动时打开 choices: the available sidebar pages but 设置. */
@@ -367,6 +369,16 @@ export function SettingsPage({
             检查更新…
           </button>
         </SettingRow>
+        {/* 接收测试版 (v0.5.0) only saves the channel: it never goes online or starts a check. */}
+        <SettingSwitchRow
+          checked={ui.update_channel === "beta"}
+          disabled={uiDisabled}
+          icon={<FlaskConical size={18} aria-hidden="true" />}
+          statusText={ui.update_channel === "beta" ? "已开启" : "已关闭"}
+          title="接收测试版"
+          help={<BetaChannelHelp />}
+          onToggle={() => onUiPreferenceChange("update_channel", ui.update_channel === "beta" ? "stable" : "beta")}
+        />
         <SettingRow icon={<Bug size={18} aria-hidden="true" />} title="报告问题">
           <LinkKey label="打开" name="报告问题" onClick={() => onOpenFeedback("bug")} />
         </SettingRow>
@@ -390,6 +402,16 @@ export function SettingsPage({
         </p>
       </section>
     </main>
+  );
+}
+
+function BetaChannelHelp() {
+  return (
+    <HelpPopover label="什么是测试版" title="什么是测试版？" align="start">
+      <p>测试版是下一个稳定版的候选，比稳定版早几天发布，可能还有问题。</p>
+      <p>打开后，「检查更新…」也会提示测试版，联网前仍然每次先问你。</p>
+      <p>关掉后不会退回旧版本，等有比现在更新的稳定版时再提示。</p>
+    </HelpPopover>
   );
 }
 
@@ -431,17 +453,27 @@ interface SettingRowProps {
   title: string;
   /** Names the row's radio group. */
   titleId?: string;
+  /** A ? popover after the title, in place of small print. */
+  help?: ReactNode;
   children: ReactNode;
 }
 
-function SettingRow({ icon, title, titleId, children }: SettingRowProps) {
+function SettingRow({ icon, title, titleId, help, children }: SettingRowProps) {
+  const name = <strong id={titleId}>{title}</strong>;
   return (
     <div className="settings-row">
       <div className="settings-row-icon" aria-hidden="true">
         {icon}
       </div>
       <div className="settings-row-copy">
-        <strong id={titleId}>{title}</strong>
+        {help ? (
+          <div className="settings-row-title">
+            {name}
+            {help}
+          </div>
+        ) : (
+          name
+        )}
       </div>
       <div className="settings-row-control">{children}</div>
     </div>
@@ -629,6 +661,7 @@ interface SettingSwitchRowProps {
   icon: ReactNode;
   statusText: string;
   title: string;
+  help?: ReactNode;
   onToggle: () => void;
 }
 
@@ -638,10 +671,11 @@ function SettingSwitchRow({
   icon,
   statusText,
   title,
+  help,
   onToggle,
 }: SettingSwitchRowProps) {
   return (
-    <SettingRow icon={icon} title={title}>
+    <SettingRow icon={icon} title={title} help={help}>
       <span className={`settings-status${checked ? " is-on" : ""}`}>{statusText}</span>
       <button
         className={`toggle${checked ? " is-on" : ""}`}

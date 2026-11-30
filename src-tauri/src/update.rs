@@ -3,8 +3,13 @@
 //! consent dialog, every time; nothing here runs at startup, on a timer or in
 //! the background. The updater plugin is driven from Rust only, so the webview
 //! has no updater permission of its own.
+//!
+//! 接收测试版 (v0.5.0): the channel is read from the stored `ui.update_channel`
+//! at the moment of the check and picks one of the two fixed addresses in
+//! `tauri.conf.json`; the frontend never passes an address.
 
 use crate::app_state::{self, AppState};
+use crate::commands::{update_channel_from_store, UpdateChannel};
 use crate::{maintenance, restore};
 use chrono::Local;
 use semver::Version;
@@ -12,7 +17,7 @@ use serde::Serialize;
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Manager, State, Url};
 use tauri_plugin_updater::{Update, UpdaterExt};
 
 /// Offline, a GitHub error or a release manifest that cannot be read.
@@ -25,6 +30,14 @@ pub const UPDATE_DOWNLOAD_FAILED: &str = "update_download_failed";
 pub const UPDATE_INSTALL_FAILED: &str = "update_install_failed";
 /// `cancel_update` stopped the update; nothing was installed.
 pub const UPDATE_CANCELLED: &str = "update_cancelled";
+
+/// The stable channel's manifest: an asset of the latest stable release.
+pub const STABLE_ENDPOINT: &str =
+    "https://github.com/Awes0meE/Global-Software-Timer/releases/latest/download/latest.json";
+/// The beta channel's manifest on the fixed `beta-channel` prerelease: always
+/// the newer of the latest stable and the latest beta release.
+pub const BETA_ENDPOINT: &str =
+    "https://github.com/Awes0meE/Global-Software-Timer/releases/download/beta-channel/latest-beta.json";
 
 const CHECK_TIMEOUT: Duration = Duration::from_secs(20);
 /// Progress messages are sent at most once per this many bytes, and at the end.
@@ -45,9 +58,37 @@ pub struct UpdateProgress {
     pub total: Option<u64>,
 }
 
-/// Only a stable release newer than the running version is offered.
-pub fn is_newer_stable(current: &Version, remote: &Version) -> bool {
-    remote.pre.is_empty() && remote > current
+/// The version of this build.
+pub fn running_version() -> Version {
+    Version::parse(env!("CARGO_PKG_VERSION")).expect("the package version is semver")
+}
+
+/// 接收测试版 when it was never set: on for a running prerelease build (it was
+/// installed by hand to try the beta), off for a stable build, so updating to
+/// a stable release turns it back off.
+pub fn default_update_channel(running: &Version) -> UpdateChannel {
+    if running.pre.is_empty() {
+        UpdateChannel::Stable
+    } else {
+        UpdateChannel::Beta
+    }
+}
+
+/// The one manifest address a check on `channel` asks for.
+pub fn channel_endpoint(channel: UpdateChannel) -> &'static str {
+    match channel {
+        UpdateChannel::Stable => STABLE_ENDPOINT,
+        UpdateChannel::Beta => BETA_ENDPOINT,
+    }
+}
+
+/// Stable: only a stable release newer than the running version is offered.
+/// Beta: any newer release, beta or stable. Never an older one.
+pub fn offers_update(channel: UpdateChannel, current: &Version, remote: &Version) -> bool {
+    match channel {
+        UpdateChannel::Stable => remote.pre.is_empty() && remote > current,
+        UpdateChannel::Beta => remote > current,
+    }
 }
 
 /// The installer size GST's release manifest lists as `size` beside the
@@ -118,14 +159,25 @@ fn failed(code: &'static str, error: impl std::fmt::Display) -> String {
     code.to_string()
 }
 
-/// Asks GitHub for the latest release manifest. Returns `None` when this is
-/// the latest stable version.
+/// Asks GitHub for the release manifest of the stored channel. Returns `None`
+/// when that channel offers nothing newer.
 #[tauri::command]
 pub async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
     let tracker = app.state::<AppState>().tracker.clone();
+    let channel = {
+        let tracker = app_state::lock_tracker(&tracker);
+        update_channel_from_store(tracker.store(), &running_version())
+    }
+    .map_err(|error| failed(UPDATE_CHECK_FAILED, error))?;
+    let endpoint = Url::parse(channel_endpoint(channel))
+        .map_err(|error| failed(UPDATE_CHECK_FAILED, error))?;
     let updater = app
         .updater_builder()
-        .version_comparator(|current, release| is_newer_stable(&current, &release.version))
+        .endpoints(vec![endpoint])
+        .map_err(|error| failed(UPDATE_CHECK_FAILED, error))?
+        .version_comparator(move |current, release| {
+            offers_update(channel, &current, &release.version)
+        })
         .timeout(CHECK_TIMEOUT)
         // The installer is started and this process exits without the app's
         // exit path: close the open sessions first, as that path does.
@@ -233,16 +285,107 @@ mod tests {
         Version::parse(text).unwrap()
     }
 
+    /// (current, remote, offered) on one channel.
+    fn assert_offers(channel: UpdateChannel, cases: &[(&str, &str, bool)]) {
+        for (current, remote, offered) in cases {
+            assert_eq!(
+                offers_update(channel, &version(current), &version(remote)),
+                *offered,
+                "{channel:?}: {current} -> {remote}"
+            );
+        }
+    }
+
     #[test]
-    fn offers_only_a_newer_stable_release() {
-        let current = version("0.4.6");
-        assert!(is_newer_stable(&current, &version("0.4.7")));
-        assert!(is_newer_stable(&current, &version("0.10.0")));
-        assert!(is_newer_stable(&current, &version("1.0.0")));
-        assert!(!is_newer_stable(&current, &version("0.4.6")));
-        assert!(!is_newer_stable(&current, &version("0.4.5")));
-        assert!(!is_newer_stable(&current, &version("0.4.7-beta.1")));
-        assert!(!is_newer_stable(&current, &version("0.5.0-rc.1")));
+    fn the_stable_channel_offers_only_a_newer_stable_release() {
+        assert_offers(
+            UpdateChannel::Stable,
+            &[
+                ("0.4.6", "0.4.7", true),
+                ("0.4.6", "0.10.0", true),
+                ("0.4.6", "1.0.0", true),
+                ("0.4.6", "0.4.6", false),
+                ("0.4.6", "0.4.5", false),
+                ("0.4.6", "0.4.7-beta.1", false),
+                ("0.4.6", "0.5.0-rc.1", false),
+                ("0.4.11", "0.5.0-beta.1", false),
+                ("0.5.0-beta.2", "0.5.0", true),
+                ("0.5.0-beta.2", "0.4.12", false),
+                ("0.5.0-beta.2", "0.5.0-beta.3", false),
+            ],
+        );
+    }
+
+    #[test]
+    fn the_beta_channel_offers_any_newer_release_and_never_an_older_one() {
+        assert_offers(
+            UpdateChannel::Beta,
+            &[
+                ("0.4.11", "0.5.0-beta.1", true),
+                ("0.5.0-beta.1", "0.5.0-beta.2", true),
+                ("0.5.0-beta.9", "0.5.0-beta.10", true),
+                ("0.5.0-beta.10", "0.5.0-beta.9", false),
+                ("0.5.0-beta.2", "0.5.0", true),
+                ("0.5.0", "0.5.0-beta.3", false),
+                ("0.5.0", "0.5.1-beta.1", true),
+                ("0.5.0-beta.2", "0.5.0-beta.2", false),
+                ("0.5.0", "0.5.0", false),
+                ("0.5.0-beta.2", "0.4.12", false),
+                ("0.4.11", "0.4.12", true),
+            ],
+        );
+    }
+
+    #[test]
+    fn each_channel_asks_only_its_own_manifest() {
+        assert_eq!(channel_endpoint(UpdateChannel::Stable), STABLE_ENDPOINT);
+        assert_eq!(channel_endpoint(UpdateChannel::Beta), BETA_ENDPOINT);
+        assert!(STABLE_ENDPOINT.ends_with("/releases/latest/download/latest.json"));
+        assert!(BETA_ENDPOINT.ends_with("/releases/download/beta-channel/latest-beta.json"));
+    }
+
+    #[test]
+    fn the_config_lists_exactly_the_two_fixed_addresses_stable_first() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).expect("tauri.conf.json");
+        let endpoints: Vec<&str> = config["plugins"]["updater"]["endpoints"]
+            .as_array()
+            .expect("updater endpoints")
+            .iter()
+            .map(|endpoint| endpoint.as_str().expect("an address"))
+            .collect();
+        assert_eq!(endpoints, [STABLE_ENDPOINT, BETA_ENDPOINT]);
+        for endpoint in endpoints {
+            let url = Url::parse(endpoint).expect("a valid address");
+            assert_eq!(url.scheme(), "https", "{endpoint}");
+            assert_eq!(url.host_str(), Some("github.com"), "{endpoint}");
+            assert!(
+                url.path()
+                    .starts_with("/Awes0meE/Global-Software-Timer/releases/"),
+                "{endpoint}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_unset_channel_follows_the_running_build() {
+        for (running, channel) in [
+            ("0.4.11", UpdateChannel::Stable),
+            ("0.5.0", UpdateChannel::Stable),
+            ("0.5.0-beta.1", UpdateChannel::Beta),
+            ("0.5.0-beta.10", UpdateChannel::Beta),
+        ] {
+            assert_eq!(
+                default_update_channel(&version(running)),
+                channel,
+                "{running}"
+            );
+        }
+        assert_eq!(
+            running_version(),
+            version(env!("CARGO_PKG_VERSION")),
+            "the running version parses"
+        );
     }
 
     #[test]

@@ -6,9 +6,10 @@ use crate::app_state::{lock_recovering, lock_tracker, AppState};
 use crate::commands::{
     app_settings_from_store, apply_main_window_text_size, AccentPreference, CloseBehavior,
     DurationFormat, EinkPalette, MotionSpeed, ReduceMotion, StartPage, TextSize, ThemePreference,
-    WeekStart, ACCENT_SETTING_KEY, CLOSE_BEHAVIOR_SETTING_KEY, DURATION_FORMAT_SETTING_KEY,
-    EINK_SETTING_KEY, MOTION_SPEED_SETTING_KEY, REDUCE_MOTION_SETTING_KEY, START_PAGE_SETTING_KEY,
-    TEXT_SIZE_SETTING_KEY, THEME_SETTING_KEY, WEEK_START_SETTING_KEY,
+    UpdateChannel, WeekStart, ACCENT_SETTING_KEY, CLOSE_BEHAVIOR_SETTING_KEY,
+    DURATION_FORMAT_SETTING_KEY, EINK_SETTING_KEY, MOTION_SPEED_SETTING_KEY,
+    REDUCE_MOTION_SETTING_KEY, START_PAGE_SETTING_KEY, TEXT_SIZE_SETTING_KEY, THEME_SETTING_KEY,
+    UPDATE_CHANNEL_SETTING_KEY, WEEK_START_SETTING_KEY,
 };
 use crate::storage::{Store, StoreError};
 use chrono::{Local, SecondsFormat};
@@ -125,6 +126,9 @@ pub struct SettingsSection {
     pub text_size: Option<String>,
     #[serde(default)]
     pub motion_speed: Option<String>,
+    /// 接收测试版 (v0.5.0); older versions ignore it.
+    #[serde(default)]
+    pub update_channel: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -293,6 +297,9 @@ pub fn build_settings_file(
             motion_speed: settings
                 .motion_speed_configured
                 .then(|| settings.motion_speed.as_str().to_string()),
+            update_channel: settings
+                .update_channel_configured
+                .then(|| settings.update_channel.as_str().to_string()),
         },
         focused: entries(store.focused_software_identity_keys()?),
         hidden: entries(store.hidden_software_identity_keys()?),
@@ -461,6 +468,17 @@ pub fn plan_settings_import(store: &Store, file: &SettingsFile) -> Result<Import
             .as_deref()
             .and_then(MotionSpeed::from_setting)
             .map(MotionSpeed::as_str),
+    );
+    plan_setting(
+        "update_channel",
+        UPDATE_CHANNEL_SETTING_KEY,
+        current.update_channel_configured,
+        current.update_channel.as_str(),
+        file.settings
+            .update_channel
+            .as_deref()
+            .and_then(UpdateChannel::from_setting)
+            .map(UpdateChannel::as_str),
     );
 
     let identities = store.software_identity_names()?;
@@ -1120,6 +1138,7 @@ mod tests {
                 "start_page",
                 "text_size",
                 "theme",
+                "update_channel",
                 "week_start"
             ]
         );
@@ -1131,6 +1150,7 @@ mod tests {
             "reduce_motion",
             "text_size",
             "motion_speed",
+            "update_channel",
         ] {
             assert!(json["settings"][key].is_null(), "{key}");
         }
@@ -1329,6 +1349,63 @@ mod tests {
         assert_eq!(after.start_page.as_str(), "background");
         assert_eq!(after.reduce_motion.as_str(), "reduce");
         assert_eq!(after.text_size.as_str(), "large");
+    }
+
+    #[test]
+    fn the_update_channel_is_exported_only_when_chosen_and_merged_on_import() {
+        let (_source_db, source) = migrated_store();
+        let unset = build_settings_file(&source, "0.5.0", "now").unwrap();
+        assert_eq!(unset.settings.update_channel, None);
+
+        source
+            .set_setting_value("ui.update_channel", "beta")
+            .unwrap();
+        let file = build_settings_file(&source, "0.5.0", "now").unwrap();
+        assert_eq!(file.settings.update_channel.as_deref(), Some("beta"));
+        let json = serde_json::to_vec(&file).unwrap();
+        let file = parse_settings_file(&json).unwrap();
+
+        let (_db, store) = migrated_store();
+        store
+            .set_setting_value("ui.update_channel", "stable")
+            .unwrap();
+        let changes: Vec<_> = plan_settings_import(&store, &file)
+            .unwrap()
+            .setting_changes()
+            .into_iter()
+            .filter(|change| change.key == "update_channel")
+            .map(|change| (change.from, change.to))
+            .collect();
+        assert_eq!(changes, [("stable".to_string(), "beta".to_string())]);
+        apply_settings_file(&store, &file).unwrap();
+        let after = app_settings_from_store(&store).unwrap();
+        assert_eq!(after.update_channel, UpdateChannel::Beta);
+        assert!(after.update_channel_configured);
+
+        // The same choice again changes nothing.
+        assert!(plan_settings_import(&store, &file)
+            .unwrap()
+            .setting_changes()
+            .iter()
+            .all(|change| change.key != "update_channel"));
+
+        // A file without it, or with a value this version does not know, keeps the local choice.
+        for text in [
+            "{\"kind\":\"gst-settings\",\"schema\":1,\"settings\":{\"theme\":\"dark\"}}",
+            "{\"kind\":\"gst-settings\",\"schema\":1,\"settings\":{\"update_channel\":\"nightly\"}}",
+        ] {
+            let file = parse_settings_file(text.as_bytes()).unwrap();
+            apply_settings_file(&store, &file).unwrap();
+            let after = app_settings_from_store(&store).unwrap();
+            assert_eq!(after.update_channel, UpdateChannel::Beta, "{text}");
+        }
+
+        let off =
+            "{\"kind\":\"gst-settings\",\"schema\":1,\"settings\":{\"update_channel\":\"stable\"}}";
+        apply_settings_file(&store, &parse_settings_file(off.as_bytes()).unwrap()).unwrap();
+        let after = app_settings_from_store(&store).unwrap();
+        assert_eq!(after.update_channel, UpdateChannel::Stable);
+        assert!(after.update_channel_configured);
     }
 
     #[test]

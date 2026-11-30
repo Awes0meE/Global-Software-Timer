@@ -22,6 +22,7 @@ pub(crate) const START_PAGE_SETTING_KEY: &str = "ui.start_page";
 pub(crate) const REDUCE_MOTION_SETTING_KEY: &str = "ui.reduce_motion";
 pub(crate) const TEXT_SIZE_SETTING_KEY: &str = "ui.text_size";
 pub(crate) const MOTION_SPEED_SETTING_KEY: &str = "ui.motion_speed";
+pub(crate) const UPDATE_CHANNEL_SETTING_KEY: &str = "ui.update_channel";
 const DEFAULT_CLOSE_BEHAVIOR: CloseBehavior = CloseBehavior::MinimizeToTray;
 const DEFAULT_AUTOSTART_ENABLED: bool = true;
 const DEFAULT_DURATION_FORMAT: DurationFormat = DurationFormat::DecimalHours;
@@ -491,6 +492,15 @@ ui_setting_enum!(
     }
 );
 
+ui_setting_enum!(
+    /// 接收测试版 (v0.5.0): which manifest 检查更新… asks for. Saving it never
+    /// goes online; unset, it follows the running build (`default_update_channel`).
+    UpdateChannel {
+        Stable => "stable",
+        Beta => "beta",
+    }
+);
+
 #[derive(Debug, Clone, Serialize)]
 pub struct AppSettings {
     pub close_behavior: CloseBehavior,
@@ -515,6 +525,9 @@ pub struct AppSettings {
     pub text_size_configured: bool,
     pub motion_speed: MotionSpeed,
     pub motion_speed_configured: bool,
+    /// The stored channel, or when unset the running build's default.
+    pub update_channel: UpdateChannel,
+    pub update_channel_configured: bool,
 }
 
 // Summaries use a read-only transaction and the last published process sample.
@@ -876,9 +889,10 @@ pub fn set_theme_preference(
 }
 
 /// Saves one display preference. `key` is its settings-file name (`accent`,
-/// `eink`, `week_start`, `start_page`, `reduce_motion`, `motion_speed`, `text_size`); `value`
-/// must be one of that key's stored values. A saved `text_size` is applied to
-/// the main window right away.
+/// `eink`, `week_start`, `start_page`, `reduce_motion`, `motion_speed`, `text_size`,
+/// `update_channel`); `value` must be one of that key's stored values. A saved
+/// `text_size` is applied to the main window right away. Saving `update_channel`
+/// only writes the setting: it never goes online or starts a check.
 #[tauri::command(async)]
 pub fn set_ui_preference(
     app: AppHandle,
@@ -976,6 +990,27 @@ pub fn apply_window_close_choice(
 }
 
 pub(crate) fn app_settings_from_store(store: &Store) -> Result<AppSettings, StoreError> {
+    app_settings_for_build(store, &crate::update::running_version())
+}
+
+/// The channel 检查更新… uses: the stored one, else the running build's default.
+pub(crate) fn update_channel_from_store(
+    store: &Store,
+    running: &semver::Version,
+) -> Result<UpdateChannel, StoreError> {
+    Ok(stored_setting(
+        store,
+        UPDATE_CHANNEL_SETTING_KEY,
+        UpdateChannel::from_setting,
+    )?
+    .unwrap_or_else(|| crate::update::default_update_channel(running)))
+}
+
+/// The settings as a build of version `running` shows them.
+pub(crate) fn app_settings_for_build(
+    store: &Store,
+    running: &semver::Version,
+) -> Result<AppSettings, StoreError> {
     let stored_close_behavior = store
         .setting_value(CLOSE_BEHAVIOR_SETTING_KEY)?
         .as_deref()
@@ -1001,6 +1036,11 @@ pub(crate) fn app_settings_from_store(store: &Store) -> Result<AppSettings, Stor
     let stored_text_size = stored_setting(store, TEXT_SIZE_SETTING_KEY, TextSize::from_setting)?;
     let stored_motion_speed =
         stored_setting(store, MOTION_SPEED_SETTING_KEY, MotionSpeed::from_setting)?;
+    let stored_update_channel = stored_setting(
+        store,
+        UPDATE_CHANNEL_SETTING_KEY,
+        UpdateChannel::from_setting,
+    )?;
 
     Ok(AppSettings {
         close_behavior,
@@ -1025,6 +1065,9 @@ pub(crate) fn app_settings_from_store(store: &Store) -> Result<AppSettings, Stor
         text_size_configured: stored_text_size.is_some(),
         motion_speed: stored_motion_speed.unwrap_or(DEFAULT_MOTION_SPEED),
         motion_speed_configured: stored_motion_speed.is_some(),
+        update_channel: stored_update_channel
+            .unwrap_or_else(|| crate::update::default_update_channel(running)),
+        update_channel_configured: stored_update_channel.is_some(),
     })
 }
 
@@ -1067,6 +1110,10 @@ fn ui_preference_setting(key: &str, value: &str) -> Result<(&'static str, &'stat
         "motion_speed" => (
             MOTION_SPEED_SETTING_KEY,
             MotionSpeed::from_setting(value).map(MotionSpeed::as_str),
+        ),
+        "update_channel" => (
+            UPDATE_CHANNEL_SETTING_KEY,
+            UpdateChannel::from_setting(value).map(UpdateChannel::as_str),
         ),
         _ => return Err(UI_PREFERENCE_UNKNOWN_KEY.to_string()),
     };
@@ -2386,6 +2433,7 @@ mod tests {
         });
     }
 
+    use super::{app_settings_for_build, update_channel_from_store, UpdateChannel};
     use super::{
         app_settings_from_store, dashboard_summary_from_store, grown_window_size,
         local_date_start_utc, save_duration_format_preference, save_theme_preference,
@@ -3248,6 +3296,7 @@ mod tests {
             ("reduce_motion", "reduce", "ui.reduce_motion"),
             ("text_size", "large", "ui.text_size"),
             ("motion_speed", "slow", "ui.motion_speed"),
+            ("update_channel", "beta", "ui.update_channel"),
         ] {
             save_ui_preference(&store, key, value).expect("save");
             assert_eq!(
@@ -3290,6 +3339,10 @@ mod tests {
             ("text_size", "125"),
             ("motion_speed", "medium"),
             ("motion_speed", "400"),
+            ("update_channel", "Beta"),
+            ("update_channel", "nightly"),
+            ("update_channel", "on"),
+            ("update_channel", ""),
         ] {
             assert_eq!(
                 save_ui_preference(&store, key, value),
@@ -3305,6 +3358,7 @@ mod tests {
             "ui.reduce_motion",
             "ui.text_size",
             "ui.motion_speed",
+            "ui.update_channel",
             "theme",
         ] {
             assert_eq!(
@@ -3313,6 +3367,65 @@ mod tests {
                 "{storage_key}"
             );
         }
+    }
+
+    #[test]
+    fn the_update_channel_is_stored_or_follows_the_running_build() {
+        let db_file = NamedTempFile::new().expect("temp db");
+        let store = Store::open(db_file.path()).expect("open store");
+        store.migrate().expect("migrate");
+        let stable = semver::Version::parse("0.4.11").unwrap();
+        let beta = semver::Version::parse("0.5.0-beta.1").unwrap();
+
+        // Never set: off on a stable build, on on a beta installed by hand.
+        let settings = app_settings_for_build(&store, &stable).expect("settings");
+        assert_eq!(settings.update_channel, UpdateChannel::Stable);
+        assert!(!settings.update_channel_configured);
+        let settings = app_settings_for_build(&store, &beta).expect("settings");
+        assert_eq!(settings.update_channel, UpdateChannel::Beta);
+        assert!(!settings.update_channel_configured);
+        assert_eq!(
+            update_channel_from_store(&store, &stable).expect("channel"),
+            UpdateChannel::Stable
+        );
+        assert_eq!(
+            update_channel_from_store(&store, &beta).expect("channel"),
+            UpdateChannel::Beta
+        );
+
+        // A stored choice wins on either build.
+        for (value, channel) in [
+            ("stable", UpdateChannel::Stable),
+            ("beta", UpdateChannel::Beta),
+        ] {
+            save_ui_preference(&store, "update_channel", value).expect("save");
+            for running in [&stable, &beta] {
+                let settings = app_settings_for_build(&store, running).expect("settings");
+                assert_eq!(settings.update_channel, channel, "{value} on {running}");
+                assert!(settings.update_channel_configured);
+                assert_eq!(
+                    update_channel_from_store(&store, running).expect("channel"),
+                    channel
+                );
+            }
+        }
+
+        // An unknown stored value counts as never set.
+        store
+            .set_setting_value("ui.update_channel", "nightly")
+            .expect("set setting");
+        let settings = app_settings_for_build(&store, &beta).expect("settings");
+        assert_eq!(settings.update_channel, UpdateChannel::Beta);
+        assert!(!settings.update_channel_configured);
+        assert_eq!(
+            update_channel_from_store(&store, &stable).expect("channel"),
+            UpdateChannel::Stable
+        );
+
+        let json = serde_json::to_value(app_settings_for_build(&store, &stable).expect("settings"))
+            .expect("json");
+        assert_eq!(json["update_channel"], "stable");
+        assert_eq!(json["update_channel_configured"], false);
     }
 
     #[test]

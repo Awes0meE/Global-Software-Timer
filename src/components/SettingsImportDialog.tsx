@@ -23,6 +23,7 @@ const SETTING_LABELS: Record<SettingsImportKey, string> = {
   reduce_motion: "减少动画",
   motion_speed: "动画速度",
   text_size: "文字大小",
+  update_channel: "接收测试版",
 };
 
 const names = (items: readonly { id: string; name: string }[]) =>
@@ -39,6 +40,7 @@ const VALUE_LABELS: Record<SettingsImportKey, Record<string, string>> = {
   reduce_motion: { system: "跟随系统", reduce: "开启" },
   motion_speed: { fast: "快", normal: "中", slow: "慢" },
   text_size: { standard: "标准", large: "大" },
+  update_channel: { stable: "已关闭", beta: "已开启" },
 };
 
 function settingValue(change: SettingChange, value: string): string {
