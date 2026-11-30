@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.0-beta.1 - 2026-11-30
 
 - The `时间轴` page opens in the sidebar (`Ctrl+5`). It shows one day, to the second, from the local timeline GST has recorded since v0.3.1, and has the same `‹ date ›` keys, calendar and `今天` key as `概览` and `后台` (`Ctrl+←` / `Ctrl+→` too); the day it shows is its own and is never saved, so opening the page from the sidebar always starts on today. It opens at `自动`, which fits the 视窗 to the part of the day that has records (a short stretch far from the rest becomes a small label at the left end); the header also offers `24小时`, `6小时`, `1小时` and `10分钟`.
 - At the top of the page an e-ink screen holds the `回放` key and four readings about the whole day: `最长连续专注` (with that stretch's software and times), `专注软件`, `挂机` and `切换`. The `回放` key is a thin ring of the day's 专注 (00:00 at the top, clockwise) around a play triangle, with a tower-clock hand pointing at the moment shown.
