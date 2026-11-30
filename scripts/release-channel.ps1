@@ -104,25 +104,136 @@ function Get-GstMsiVersion {
     throw "No MSI version for $Version (X.Y.Z, or X.Y.0-beta.N with N from 1)"
 }
 
-# CI only (needs gh with GH_TOKEN and GH_REPO): whether the fixed beta-channel prerelease exists, and the version
-# in its latest-beta.json ($null while it has none), downloaded into $Directory. A missing release or file is an
-# answer; any other gh failure throws, so a broken request never passes for "no channel yet".
-function Get-GstChannelManifest {
-    param([Parameter(Mandatory = $true)] [string] $Directory)
-    $view = gh release view beta-channel --json tagName 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        $global:LASTEXITCODE = 0
-        if ("$view" -match 'release not found') { return [pscustomobject]@{ Exists = $false; Version = $null } }
-        throw "Could not read the beta-channel release: $view"
+# 'beta' for a prerelease version such as 0.5.0-beta.2, 'stable' otherwise.
+function Get-GstVersionKind {
+    param([Parameter(Mandatory = $true)] [string] $Version)
+    if (@((Split-GstVersion $Version).Pre).Count -gt 0) { return 'beta' }
+    return 'stable'
+}
+
+# What the publish job does with latest-beta.json on the beta-channel release, whose manifest is for $Current
+# (empty when it has none):
+#   create  no channel yet and this is a beta: open the channel, then upload
+#   upload  this version is newer
+#   skip    no channel yet for a stable release, the same version again (a rerun), or an older stable release
+#           (a hotfix published while a newer beta is out)
+#   refuse  an older beta, or the same beta when its own release does not exist yet
+function Get-GstChannelAction {
+    param(
+        [Parameter(Mandatory = $true)] [ValidateSet('stable', 'beta')] [string] $Kind,
+        [Parameter(Mandatory = $true)] [bool] $Exists,
+        [AllowNull()] [AllowEmptyString()] [string] $Current,
+        [Parameter(Mandatory = $true)] [string] $Candidate
+    )
+    if (-not $Exists) {
+        if ($Kind -eq 'beta') { return 'create' }
+        return 'skip'
     }
+    if ($Current -and $Current -ceq $Candidate) { return 'skip' }
+    if (Test-GstChannelManifestUpdate -Current $Current -Candidate $Candidate) { return 'upload' }
+    if ($Kind -eq 'beta') { return 'refuse' }
+    return 'skip'
+}
+
+# The newest GST release version among release tags (vX.Y.Z or vX.Y.Z-pre), leaving out $Exclude; $null when
+# there is none. Used when beta-channel has lost its latest-beta.json.
+function Get-GstNewestReleaseVersion {
+    param(
+        [AllowEmptyCollection()] [string[]] $Tags = @(),
+        [AllowEmptyString()] [string] $Exclude = ''
+    )
+    $newest = $null
+    foreach ($tag in @($Tags)) {
+        if ($tag -ceq $Exclude -or $tag -notmatch '^v(.+)$') { continue }
+        $version = $Matches[1]
+        try { Split-GstVersion $version | Out-Null } catch { continue }
+        if (-not $newest -or (Compare-GstVersion $version $newest) -gt 0) { $newest = $version }
+    }
+    return $newest
+}
+
+# Differences between two updater manifests: the version, and per platform its url, size and signature. Empty
+# when latest-beta.json is exactly the manifest published with that version's release.
+function Compare-GstManifest {
+    param(
+        [Parameter(Mandatory = $true)] $Channel,
+        [Parameter(Mandatory = $true)] $Release
+    )
+    $differences = @()
+    if ([string] $Channel.version -cne [string] $Release.version) { $differences += 'version' }
+    foreach ($platform in @('windows-x86_64', 'windows-x86_64-nsis', 'windows-x86_64-msi')) {
+        $ours = $null
+        $theirs = $null
+        if ($Channel.platforms) { $ours = $Channel.platforms.$platform }
+        if ($Release.platforms) { $theirs = $Release.platforms.$platform }
+        if (-not $ours -or -not $theirs) { $differences += "$platform missing"; continue }
+        foreach ($field in @('url', 'size', 'signature')) {
+            if ([string] $ours.$field -cne [string] $theirs.$field) { $differences += "$platform $field" }
+        }
+    }
+    return $differences
+}
+
+# CI only (gh with GH_TOKEN and GH_REPO). Runs gh and returns its exit code and output, stderr included. The local
+# Continue keeps Windows PowerShell 5.1 from turning gh's stderr into a terminating NativeCommandError under a
+# caller's Stop, so this works on 5.1 and 7.
+function Invoke-GstGh {
+    $ErrorActionPreference = 'Continue'
+    $lines = @(& gh @args 2>&1 | ForEach-Object { "$_" })
+    $exitCode = $global:LASTEXITCODE
+    $global:LASTEXITCODE = 0
+    [pscustomobject]@{ ExitCode = $exitCode; Text = ($lines -join "`n") }
+}
+
+# CI only: the release with this tag (tagName, isDraft, isPrerelease), or $null when there is none. Any other gh
+# failure throws, so a broken request never passes for "no release".
+function Get-GstRelease {
+    param([Parameter(Mandatory = $true)] [string] $Tag)
+    $view = Invoke-GstGh release view $Tag --json 'tagName,isDraft,isPrerelease'
+    if ($view.ExitCode -ne 0) {
+        if ($view.Text -match 'release not found') { return $null }
+        throw "Could not read release ${Tag}: $($view.Text)"
+    }
+    return $view.Text | ConvertFrom-Json
+}
+
+# CI only: downloads one asset of a release into $Directory and returns its path, or $null when the release has
+# no such asset.
+function Save-GstReleaseAsset {
+    param(
+        [Parameter(Mandatory = $true)] [string] $Tag,
+        [Parameter(Mandatory = $true)] [string] $Name,
+        [Parameter(Mandatory = $true)] [string] $Directory
+    )
     New-Item -ItemType Directory -Force -Path $Directory | Out-Null
-    $download = gh release download beta-channel --pattern latest-beta.json --dir $Directory --clobber 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        $global:LASTEXITCODE = 0
-        if ("$download" -match 'no assets match') { return [pscustomobject]@{ Exists = $true; Version = $null } }
-        throw "Could not download latest-beta.json: $download"
+    $download = Invoke-GstGh release download $Tag --pattern $Name --dir $Directory --clobber
+    if ($download.ExitCode -ne 0) {
+        if ($download.Text -match 'no assets match') { return $null }
+        throw "Could not download $Name from ${Tag}: $($download.Text)"
     }
-    $manifest = Get-Content -Raw -LiteralPath (Join-Path $Directory 'latest-beta.json') | ConvertFrom-Json
-    Split-GstVersion $manifest.version | Out-Null
-    return [pscustomobject]@{ Exists = $true; Version = [string] $manifest.version }
+    return (Join-Path $Directory $Name)
+}
+
+# CI only: whether the fixed beta-channel prerelease exists, and the version the channel stands at. That is the
+# version in its latest-beta.json (downloaded to Path), or, when the file is gone, the newest published
+# non-draft release other than $ExcludeTag, so a lost manifest never lets an older version in.
+function Get-GstChannelManifest {
+    param(
+        [Parameter(Mandatory = $true)] [string] $Directory,
+        [AllowEmptyString()] [string] $ExcludeTag = ''
+    )
+    if (-not (Get-GstRelease 'beta-channel')) {
+        return [pscustomobject]@{ Exists = $false; Version = $null; FromManifest = $false; Path = $null }
+    }
+    $path = Save-GstReleaseAsset -Tag 'beta-channel' -Name 'latest-beta.json' -Directory $Directory
+    if ($path) {
+        $manifest = Get-Content -Raw -LiteralPath $path | ConvertFrom-Json
+        Split-GstVersion $manifest.version | Out-Null
+        return [pscustomobject]@{ Exists = $true; Version = [string] $manifest.version; FromManifest = $true; Path = $path }
+    }
+    $list = Invoke-GstGh release list --exclude-drafts --limit 200 --json tagName
+    if ($list.ExitCode -ne 0) { throw "Could not list the releases: $($list.Text)" }
+    $tags = @(($list.Text | ConvertFrom-Json) | ForEach-Object { [string] $_.tagName })
+    $newest = Get-GstNewestReleaseVersion -Tags $tags -Exclude $ExcludeTag
+    return [pscustomobject]@{ Exists = $true; Version = $newest; FromManifest = $false; Path = $null }
 }
