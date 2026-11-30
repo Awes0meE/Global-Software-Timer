@@ -9,6 +9,13 @@ const { mockInvoke, FakeChannel } = vi.hoisted(() => ({
   },
 }));
 
+// The running version, pinned so these tests never follow package.json: a prerelease there turns 接收测试版 on
+// by default. Each test starts on a stable build; the prerelease cases set build.version themselves.
+const build = vi.hoisted(() => ({ version: "0.4.11" }));
+const STABLE_BUILD = "0.4.11";
+const PRERELEASE_BUILD = "0.5.0-beta.1";
+
+vi.mock("../../package.json", () => ({ default: build }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mockInvoke, Channel: FakeChannel }));
 vi.mock("@tauri-apps/api/window", () => ({
   getCurrentWindow: () => ({ onCloseRequested: () => Promise.resolve(() => {}) }),
@@ -19,7 +26,6 @@ vi.mock("@tauri-apps/plugin-autostart", () => ({
   isEnabled: vi.fn(async () => true),
 }));
 
-import packageJson from "../../package.json";
 import App from "../App";
 import type { UpdateProgress } from "../api";
 import { consentCopy, downloadFinished, formatDownloadProgress, foundCopy, newVersionLabel } from "../components/UpdateDialog";
@@ -69,6 +75,7 @@ const defaults: Record<string, Handler> = {
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 10, 24, 22, 1), toFake: ["Date"] });
+  build.version = STABLE_BUILD;
   overrides = {};
   mockInvoke.mockImplementation(async (command: string, args?: Record<string, unknown>) => {
     const handler = overrides[command] ?? defaults[command];
@@ -141,6 +148,15 @@ describe("检查更新 consent", () => {
     expect(calls("check_for_update")).toHaveLength(0);
   });
 
+  it("names betas in the consent of a prerelease build the backend sent no channel for, and still waits", async () => {
+    build.version = PRERELEASE_BUILD;
+    const dialog = await openConsent();
+    expect(dialog).toHaveAccessibleDescription(
+      "检查更新需要联网。GST 只会向 GitHub 查询最新的版本号（包括测试版），不会发送任何使用记录。",
+    );
+    expect(calls("check_for_update")).toHaveLength(0);
+  });
+
   it("sends nothing when cancelled, with 取消 or Esc, and asks again next time", async () => {
     const dialog = await openConsent();
     await userEvent.click(within(dialog).getByRole("button", { name: "取消" }));
@@ -171,7 +187,7 @@ describe("检查更新 consent", () => {
 
     await act(async () => answer(null));
     const latest = await screen.findByRole("dialog", { name: "已是最新版本" });
-    expect(latest).toHaveTextContent(`V${packageJson.version} 是目前的最新版本。`);
+    expect(latest).toHaveTextContent(`V${STABLE_BUILD} 是目前的最新版本。`);
     const ok = within(latest).getByRole("button", { name: "确定" });
     expect(ok).toHaveFocus();
     expect(within(latest).getAllByRole("button")).toHaveLength(1);
@@ -448,16 +464,21 @@ describe("接收测试版 default", () => {
   });
 
   it("falls back to this build's default when the backend sends no channel or an unknown one", async () => {
-    const expected = defaultUpdateChannel(packageJson.version);
-    for (const value of [undefined, "nightly", 1]) {
-      mockInvoke.mockImplementationOnce(async () => ({ update_channel: value, update_channel_configured: true }));
-      const settings = await getAppSettings();
-      expect(settings.update_channel).toBe(expected);
-      expect(settings.update_channel_configured).toBe(false);
-    }
-    for (const value of ["stable", "beta"] as const) {
-      mockInvoke.mockImplementationOnce(async () => ({ update_channel: value, update_channel_configured: false }));
-      await expect(getAppSettings()).resolves.toMatchObject({ update_channel: value, update_channel_configured: false });
+    for (const [version, expected] of [
+      [STABLE_BUILD, "stable"],
+      [PRERELEASE_BUILD, "beta"],
+    ] as const) {
+      build.version = version;
+      for (const value of [undefined, "nightly", 1]) {
+        mockInvoke.mockImplementationOnce(async () => ({ update_channel: value, update_channel_configured: true }));
+        const settings = await getAppSettings();
+        expect(settings.update_channel).toBe(expected);
+        expect(settings.update_channel_configured).toBe(false);
+      }
+      for (const value of ["stable", "beta"] as const) {
+        mockInvoke.mockImplementationOnce(async () => ({ update_channel: value, update_channel_configured: false }));
+        await expect(getAppSettings()).resolves.toMatchObject({ update_channel: value, update_channel_configured: false });
+      }
     }
   });
 });

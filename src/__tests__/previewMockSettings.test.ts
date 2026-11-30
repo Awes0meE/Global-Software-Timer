@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AppSettings, SettingsImportPreview } from "../api";
 
+// The running version, pinned so these tests never follow package.json: a prerelease there turns 接收测试版 on
+// by default. Each test starts on a stable build; the prerelease case sets build.version before loading the mock.
+const build = vi.hoisted(() => ({ version: "0.4.11" }));
+const STABLE_BUILD = "0.4.11";
+
+vi.mock("../../package.json", () => ({ default: build }));
+
 // The preview mock reads its query string once, at import: load a fresh copy per URL.
 async function mockAt(search: string) {
   window.history.replaceState(null, "", `/${search}`);
@@ -11,6 +18,7 @@ async function mockAt(search: string) {
 describe("preview mock display preferences", () => {
   afterEach(() => {
     window.history.replaceState(null, "", "/");
+    build.version = STABLE_BUILD;
   });
 
   it("starts from the unchosen defaults", async () => {
@@ -33,6 +41,20 @@ describe("preview mock display preferences", () => {
       motion_speed_configured: false,
       update_channel: "stable",
       update_channel_configured: false,
+    });
+  });
+
+  it("starts with 接收测试版 on, still unchosen, on a prerelease build", async () => {
+    build.version = "0.5.0-beta.1";
+    const invoke = await mockAt("");
+    await expect(invoke<AppSettings>("get_app_settings")).resolves.toMatchObject({
+      update_channel: "beta",
+      update_channel_configured: false,
+    });
+    await invoke("set_ui_preference", { key: "update_channel", value: "stable" });
+    await expect(invoke<AppSettings>("get_app_settings")).resolves.toMatchObject({
+      update_channel: "stable",
+      update_channel_configured: true,
     });
   });
 

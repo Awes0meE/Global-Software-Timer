@@ -1,6 +1,13 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { UpdateInfo, UpdateProgress } from "../api";
 import { Channel, invoke } from "../../scripts/ui-preview/tauri-core";
+
+// The running version, pinned so these tests never follow package.json: a prerelease there turns 接收测试版 on
+// by default. The mock imported above is a stable build; the prerelease case loads a fresh copy.
+const build = vi.hoisted(() => ({ version: "0.4.11" }));
+const STABLE_BUILD = "0.4.11";
+
+vi.mock("../../package.json", () => ({ default: build }));
 
 function withQuery(query: string) {
   window.history.replaceState(null, "", `/${query}`);
@@ -10,6 +17,7 @@ function withQuery(query: string) {
 describe("preview mock update", () => {
   afterEach(() => {
     withQuery("");
+    build.version = STABLE_BUILD;
   });
 
   it("finds nothing by default, V0.4.7 with ?update=found and fails with ?update=offline", async () => {
@@ -34,6 +42,16 @@ describe("preview mock update", () => {
     });
     await invoke("set_ui_preference", { key: "update_channel", value: "stable" });
     await expect(invoke("check_for_update")).resolves.toBeNull();
+  });
+
+  it("finds V0.5.0-beta.2 with ?update=beta at once on a prerelease build, until 接收测试版 is turned off", async () => {
+    build.version = "0.5.0-beta.1";
+    vi.resetModules();
+    const prerelease = (await import("../../scripts/ui-preview/tauri-core")).invoke;
+    withQuery("?update=beta");
+    await expect(prerelease<UpdateInfo>("check_for_update")).resolves.toMatchObject({ version: "0.5.0-beta.2" });
+    await prerelease("set_ui_preference", { key: "update_channel", value: "stable" });
+    await expect(prerelease("check_for_update")).resolves.toBeNull();
   });
 
   it("streams progress to the whole installer, then resolves", async () => {

@@ -3,6 +3,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockInvoke = vi.hoisted(() => vi.fn());
+// The running version, pinned so these tests never follow package.json: a prerelease there turns 接收测试版 on
+// by default. Each test starts on a stable build; the prerelease cases set build.version themselves.
+const build = vi.hoisted(() => ({ version: "0.4.11" }));
+const STABLE_BUILD = "0.4.11";
+const PRERELEASE_BUILD = "0.5.0-beta.1";
+
+vi.mock("../../package.json", () => ({ default: build }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: mockInvoke }));
 vi.mock("@tauri-apps/api/window", () => ({
@@ -20,7 +27,6 @@ vi.mock("../components/TodayMix", async () => {
 });
 
 import App from "../App";
-import packageJson from "../../package.json";
 import { resolveAccent } from "../accent";
 import { paintInitialAppearance } from "../appearance";
 import { ACCENT_PRESETS, EINK_IDS, EINK_PALETTES, START_PAGE_IDS, type EinkId } from "../appearancePresets";
@@ -74,6 +80,7 @@ const defaults: Record<string, Handler> = {
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date(2026, 10, 24, 22, 1), toFake: ["Date"] });
+  build.version = STABLE_BUILD;
   settings = {
     close_behavior: "minimize_to_tray",
     close_behavior_configured: true,
@@ -855,7 +862,7 @@ describe("restore status at start (spec §H)", () => {
 describe("设置 关于与反馈", () => {
   it("opens the releases page, the problem and suggestion forms and the QQ invite in the browser", async () => {
     await openSettings();
-    expect(within(rowOf("当前版本")).getByText(`V${packageJson.version}`)).toBeInTheDocument();
+    expect(within(rowOf("当前版本")).getByText(`V${STABLE_BUILD}`)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "更新日志（在浏览器中打开）" }));
     await userEvent.click(screen.getByRole("button", { name: "打开报告问题（在浏览器中打开）" }));
     await userEvent.click(screen.getByRole("button", { name: "打开提建议（在浏览器中打开）" }));
@@ -922,6 +929,18 @@ describe("设置 接收测试版", () => {
     expect(within(rowOf("接收测试版")).getByText("已关闭")).toBeInTheDocument();
   });
 
+  it("is on by default on a prerelease build, and its first press saves stable", async () => {
+    build.version = PRERELEASE_BUILD;
+    await openSettings();
+    expect(within(rowOf("当前版本")).getByText(`V${PRERELEASE_BUILD}`)).toBeInTheDocument();
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(within(rowOf("接收测试版")).getByText("已开启")).toBeInTheDocument();
+
+    await userEvent.click(betaSwitch());
+    await waitFor(() => expect(uiSaves()).toEqual([{ key: "update_channel", value: "stable" }]));
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "false");
+  });
+
   it("saves the channel through set_ui_preference and calls nothing else, in either direction", async () => {
     await openSettings();
     const before = mockInvoke.mock.calls.length;
@@ -961,6 +980,17 @@ describe("设置 接收测试版", () => {
     await userEvent.click(betaSwitch());
     expect(await screen.findByText("接收测试版保存失败")).toBeInTheDocument();
     expect(betaSwitch()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("rolls back to on when the save fails on a prerelease build", async () => {
+    build.version = PRERELEASE_BUILD;
+    overrides.set_ui_preference = async () => {
+      throw "ui_preference_invalid_value";
+    };
+    await openSettings();
+    await userEvent.click(betaSwitch());
+    expect(await screen.findByText("接收测试版保存失败")).toBeInTheDocument();
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "true");
   });
 
   it("explains itself in a ? popover, not in small print", async () => {
