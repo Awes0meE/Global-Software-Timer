@@ -218,11 +218,9 @@ v0.4.10 additionally includes:
 
 - Hotfix: `migrate()` ensures the in-place `daily_software_runtime_usage` columns (including `tray_seconds`) on every start, not only when building a database from version 0. A column added without a schema bump must be added on this path and tested against a database built by the previous release.
 
-<<<<<<< HEAD
 v0.4.11 additionally includes:
 
 - Fix: the `后台` past-day strip reads `当日 CPU 时间`, `当日出现`, `峰值进程数`, `峰值内存`. `峰值进程数` replaces `当日后台时长`, which added up every background software's running time into some two thousand hours. Never add up per-software durations into one figure: software run at the same time, so the total is no length of time. Frontend only; no tracking, metric or schema change (still schema 3).
->>>>>>> origin/main
 
 v0.5.0 additionally includes:
 
@@ -232,8 +230,10 @@ v0.5.0 additionally includes:
 - Shortcuts follow the sidebar: `Ctrl+5` opens `时间轴`, `成就` moves to `Ctrl+6`, `设置` to `Ctrl+7`; `Ctrl+,` still opens `设置`, and `Ctrl+←` / `Ctrl+→` also step the timeline's day.
 - Display rule (timeline only, `docs/time-naming.md`): 专注 also counts as 窗口 on the timeline; the `软件` page, daily tables, `统计` and exports still count taskbar windows only. 挂机 (专注 − 活跃) is on screen for the first time.
 - Tracking change: 专注 is not credited while the foreground window is hidden, minimized, cloaked or at most 1 px wide or high (`window_info::classify_foreground_window`); that tick has no focus identity, recorded and active time are unchanged. New records only; old data is untouched. Only window state and size are read, never titles; keep `PRIVACY.md` in step.
-- No schema change (still schema 3), no new plugin, no network access. Binding decisions: `docs/superpowers/specs/2026-11-29-timeline-ui-redesign-design.md` (look, replay, transition, wording) over `docs/superpowers/specs/2026-11-22-timeline-page-design.md` (data, readings, blanks, hidden software).
-=======
+- `设置` → `关于与反馈` gains `接收测试版` (right below `当前版本`, a `?` popover, the 3D switch), stored as `ui.update_channel` (`stable` / `beta`) through `set_ui_preference` and carried by settings export and import. Unset, it is on while a prerelease build runs (a beta installed by hand) and off on a stable build. Turning it on or off only saves the setting: it never goes online or starts a check. `check_for_update` takes no argument; Rust reads the channel when the check runs and gives the updater exactly one of the two fixed addresses (see Privacy And Security). The consent dialog says `（包括测试版）` while it is on; `发现新版本` marks a beta `测试版`.
+- Betas: versions `X.Y.0-beta.N` are published from `feat/vX.Y.0` as GitHub prereleases that are never Latest, with `latest-beta.json`; `main` holds stable releases only. The fixed `beta-channel` prerelease holds `latest-beta.json`, always the newer of the latest stable and the latest beta release, overwritten only by a newer version (`scripts/release-channel.ps1`, tested by `scripts/test-release-build.ps1`). A beta's MSI is built as `X.Y.0.N` through a temporary config. The stable `X.Y.0` follows only after the latest beta has run for three full days; every new beta restarts the count, whatever it changed. Binding decisions: `docs/superpowers/specs/2026-11-30-beta-channel-design.md` and its 「用户的决定（2026-11-30）」.
+- No schema change (still schema 3), no new plugin, no new kind of network access (only the second fixed manifest address above). Binding decisions: `docs/superpowers/specs/2026-11-29-timeline-ui-redesign-design.md` (look, replay, transition, wording) over `docs/superpowers/specs/2026-11-22-timeline-page-design.md` (data, readings, blanks, hidden software).
+
 v0.1 excludes:
 
 - macOS implementation.
@@ -261,7 +261,7 @@ v0.1 excludes:
 
 - Do not add telemetry.
 - Do not add network upload.
-- GST never connects on its own (user rule, 2026-11-26). The only network access is `检查更新…` (v0.4.6, `src-tauri/src/update.rs`): it goes online only after the user presses `联网检查` in its consent dialog, every time. Never remember that consent, and never check at startup, on a timer or in the background. It talks only to the GitHub release endpoint in `tauri.conf.json` and the installer URL that manifest lists, and sends no usage data. The updater plugin is used from Rust only; do not grant the webview an updater capability.
+- GST never connects on its own (user rule, 2026-11-26). The only network access is `检查更新…` (v0.4.6, `src-tauri/src/update.rs`): it goes online only after the user presses `联网检查` in its consent dialog, every time. Never remember that consent, and never check at startup, on a timer or in the background. It talks only to one of the two fixed GitHub release endpoints in `tauri.conf.json` and the installer URL that manifest lists, and sends no usage data: `releases/latest/download/latest.json` (stable) or, from v0.5.0 with `接收测试版` on, `releases/download/beta-channel/latest-beta.json` (betas and stable). Rust picks the endpoint from the stored `ui.update_channel` when the check runs; never let the frontend pass an address, and never let the switch go online. Asking for `latest-beta.json` lets GitHub infer that this IP address receives betas, the same kind of information as which file was requested; keep `PRIVACY.md` saying so. The updater plugin is used from Rust only; do not grant the webview an updater capability.
 - Do not request administrator permission by default.
 - Startup at login must not request administrator permission.
 - Do not collect window titles, document names, webpage titles, keystrokes, mouse coordinates, file contents, or browser history.

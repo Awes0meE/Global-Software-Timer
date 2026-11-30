@@ -12,9 +12,12 @@ import {
   type StartPage,
 } from "./appearancePresets";
 import type { DurationFormat } from "./i18n";
+import packageJson from "../package.json";
+import { defaultUpdateChannel, type UpdateChannel } from "./updateChannel";
 
 export type { AccentId, EinkId, StartPage } from "./appearancePresets";
 export type { DurationFormat } from "./i18n";
+export { defaultUpdateChannel, isPrereleaseVersion, type UpdateChannel } from "./updateChannel";
 
 export type CloseBehavior = "exit" | "minimize_to_tray";
 export type AppRuntimeStatus = "foreground" | "tray" | "background" | "closed";
@@ -29,7 +32,7 @@ export type TextSize = "standard" | "large";
 /** 动画速度 as stored (`ui.motion_speed`, v0.4.8): how long page, day and range swaps take. */
 export type MotionSpeed = "fast" | "normal" | "slow";
 
-/** The v0.4.4 display preferences, keyed by their `set_ui_preference` and settings-file names. */
+/** The v0.4.4 display preferences and 接收测试版 (v0.5.0), keyed by their `set_ui_preference` and settings-file names. */
 export interface UiPreferences {
   accent: AccentId;
   eink: EinkId;
@@ -38,6 +41,7 @@ export interface UiPreferences {
   reduce_motion: ReduceMotion;
   text_size: TextSize;
   motion_speed: MotionSpeed;
+  update_channel: UpdateChannel;
 }
 
 export type UiPreferenceKey = keyof UiPreferences;
@@ -115,6 +119,8 @@ export interface AppSettings {
   text_size_configured: boolean;
   motion_speed: MotionSpeed;
   motion_speed_configured: boolean;
+  update_channel: UpdateChannel;
+  update_channel_configured: boolean;
 }
 
 /** Error for a malformed or future `date` on the date-browsing summaries. */
@@ -516,6 +522,7 @@ export async function getAppSettings(): Promise<AppSettings> {
   const reduceMotion = normalizeReduceMotion(settings.reduce_motion);
   const textSize = normalizeTextSize(settings.text_size);
   const motionSpeed = normalizeMotionSpeed(settings.motion_speed);
+  const updateChannel = normalizeUpdateChannel(settings.update_channel);
 
   return {
     close_behavior: normalizeCloseBehavior(settings.close_behavior),
@@ -543,6 +550,9 @@ export async function getAppSettings(): Promise<AppSettings> {
     motion_speed: motionSpeed,
     motion_speed_configured:
       settings.motion_speed_configured === true && settings.motion_speed === motionSpeed,
+    update_channel: updateChannel,
+    update_channel_configured:
+      settings.update_channel_configured === true && settings.update_channel === updateChannel,
   };
 }
 
@@ -767,7 +777,7 @@ export async function getRestoreStatus(): Promise<RestoreStatus> {
   return status === "restored" || status === "rolled_back" ? status : "none";
 }
 
-/** 发现新版本 (v0.4.6): the latest stable release, newer than the running version. */
+/** 发现新版本 (v0.4.6): a release newer than the running version on the stored channel (a beta only on 接收测试版). */
 export interface UpdateInfo {
   version: string;
   current_version: string;
@@ -791,8 +801,9 @@ export const UPDATE_ERRORS = {
 } as const;
 
 /**
- * Goes online: asks GitHub for the latest release manifest; null when this is the latest version. GST's
- * only network access: call it only after the user agreed in the 检查更新 dialog, never on its own.
+ * Goes online: asks GitHub for the release manifest of the stored channel; null when this is the latest version.
+ * GST's only network access: call it only after the user agreed in the 检查更新 dialog, never on its own. Rust
+ * picks the address from `ui.update_channel`; nothing here names one.
  */
 export async function checkForUpdate(): Promise<UpdateInfo | null> {
   return invoke<UpdateInfo | null>("check_for_update");
@@ -857,4 +868,9 @@ export function normalizeTextSize(value: unknown): TextSize {
 
 export function normalizeMotionSpeed(value: unknown): MotionSpeed {
   return value === "fast" || value === "slow" ? value : "normal";
+}
+
+/** Rust sends the stored channel or its derived default; anything else falls back to this build's default. */
+function normalizeUpdateChannel(value: unknown): UpdateChannel {
+  return value === "stable" || value === "beta" ? value : defaultUpdateChannel(packageJson.version);
 }

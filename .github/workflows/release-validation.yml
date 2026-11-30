@@ -1,7 +1,9 @@
 name: Windows release
 on:
   push:
-    branches: [main]
+    # main publishes stable releases X.Y.Z; a version branch feat/vX.Y.0 publishes its betas X.Y.0-beta.N
+    # (docs/superpowers/specs/2026-11-30-beta-channel-design.md). scripts/release-channel.ps1 holds the rules.
+    branches: [main, 'feat/v*']
     paths:
       - .github/workflows/release-validation.yml
       - package-lock.json
@@ -10,11 +12,30 @@ permissions:
   contents: read
 jobs:
   build:
+    # On main every matching push is validated; on a version branch only a release commit is built.
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      startsWith(github.event.head_commit.message, 'chore(release): publish ')
     runs-on: windows-latest
     outputs:
-      version: ${{ steps.evidence.outputs.version }}
+      version: ${{ steps.target.outputs.version }}
+      kind: ${{ steps.target.outputs.kind }}
+      manifest: ${{ steps.target.outputs.manifest }}
     steps:
       - uses: actions/checkout@v4
+      # stable from main, beta from feat/vX.Y.0 with the same X.Y.0; anything else stops here.
+      - name: Check the release target
+        id: target
+        shell: pwsh
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          . ./scripts/release-channel.ps1
+          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
+          $kind = Get-GstReleaseKind -Branch $env:BRANCH -Version $version
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "kind=$kind" >> $env:GITHUB_OUTPUT
+          "manifest=$(Get-GstManifestName $kind)" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -22,7 +43,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: npm ci
       # With the updater signing key the installers are also signed for 检查更新 (the bundler's .sig
-      # files); without it the build still validates, and the publish job refuses to release.
+      # files); without it the build still validates, and the publish job refuses to release. A beta's MSI
+      # gets its numeric version X.Y.0.N from release-build.ps1.
       - name: Validate and build installers
         shell: pwsh
         env:
@@ -33,7 +55,7 @@ jobs:
             if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) { throw "The TAURI_SIGNING_PRIVATE_KEY_PASSWORD secret is missing" }
             npm run release:build -- -Updater
           } else {
-            Write-Warning "No TAURI_SIGNING_PRIVATE_KEY secret: building without updater signatures or latest.json"
+            Write-Warning "No TAURI_SIGNING_PRIVATE_KEY secret: building without updater signatures or an updater manifest"
             npm run release:build
           }
           if ($LASTEXITCODE -ne 0) { throw "Release build failed with exit code $LASTEXITCODE" }
@@ -43,9 +65,11 @@ jobs:
         env:
           SIGNED: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
           REPOSITORY: ${{ github.repository }}
+          RELEASE_VERSION: ${{ steps.target.outputs.version }}
+          MANIFEST: ${{ steps.target.outputs.manifest }}
         run: |
-          $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid release version" }
+          $version = $env:RELEASE_VERSION
+          if ($version -cne (Get-Content -Raw package.json | ConvertFrom-Json).version) { throw "The version changed during the build" }
           $setup = "Global.Software.Timer_${version}_x64-setup.exe"
           $msi = "Global.Software.Timer_${version}_x64_en-US.msi"
           $names = @($setup, $msi)
@@ -57,8 +81,9 @@ jobs:
           }
           $hashes | Set-Content release-staging/SHA256SUMS.txt -Encoding utf8NoBOM
           if ($env:SIGNED -eq 'true') {
-            # The in-app updater reads latest.json from the latest release: per installer its signature
-            # (the bundler's .sig), its release-asset URL and its size in bytes (`size`, shown in 发现新版本).
+            # The in-app updater reads latest.json (stable, from the latest release) or latest-beta.json (the
+            # beta channel): per installer its signature (the bundler's .sig), its release-asset URL and its
+            # size in bytes (`size`, shown in 发现新版本). Both manifests have the same format.
             $bundle = "src-tauri/target/release/bundle"
             $download = "https://github.com/$env:REPOSITORY/releases/download/v$version"
             function Get-UpdaterEntry([string] $asset, [string] $sigPath) {
@@ -78,53 +103,72 @@ jobs:
                 'windows-x86_64-nsis' = $setupEntry
                 'windows-x86_64-msi' = $msiEntry
               }
-            } | ConvertTo-Json -Depth 5 | Set-Content release-staging/latest.json -Encoding utf8NoBOM
+            } | ConvertTo-Json -Depth 5 | Set-Content "release-staging/$env:MANIFEST" -Encoding utf8NoBOM
           }
           Copy-Item "docs/releases/v$version.md" release-staging/RELEASE_NOTES.md
           @("", "Source commit $env:GITHUB_SHA", "", "## SHA-256", "", '~~~text') + $hashes + @('~~~') |
             Add-Content release-staging/RELEASE_NOTES.md -Encoding utf8
-          "version=$version" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
-          name: gst-${{ steps.evidence.outputs.version }}-windows
+          name: gst-${{ steps.target.outputs.version }}-windows
           path: release-staging/
           if-no-files-found: error
   publish:
     needs: build
     if: >-
-      github.ref == 'refs/heads/main' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/feat/v')) &&
       startsWith(github.event.head_commit.message, format('chore(release): publish {0}', needs.build.outputs.version))
+    # One publish at a time, so two releases never compare and write latest-beta.json together. GitHub keeps at
+    # most one waiting run per group: a third publish queued while one runs and one waits cancels the waiting one
+    # (cancel-in-progress: false spares only the running one). Rerun the cancelled workflow: every step is safe
+    # to rerun.
+    concurrency:
+      group: release-publish
+      cancel-in-progress: false
     permissions:
       contents: write
     runs-on: windows-latest
     env:
       RELEASE_VERSION: ${{ needs.build.outputs.version }}
+      RELEASE_KIND: ${{ needs.build.outputs.kind }}
+      MANIFEST: ${{ needs.build.outputs.manifest }}
+      BRANCH: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
     steps:
+      # Only scripts/release-channel.ps1 is needed: the version order and the channel rules.
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts
       - uses: actions/download-artifact@v4
         with:
           name: gst-${{ needs.build.outputs.version }}-windows
           path: release-staging
+      # Creates the version's release; a rerun finds it and leaves it as it is.
       - name: Publish verified installers
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           MERGE_MESSAGE: ${{ github.event.head_commit.message }}
           HAS_SIGNING_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD != '' }}
         shell: pwsh
         run: |
+          . ./scripts/release-channel.ps1
           $version = $env:RELEASE_VERSION
+          $kind = $env:RELEASE_KIND
+          $manifestName = $env:MANIFEST
           $subject = ($env:MERGE_MESSAGE -split '\r?\n', 2)[0]
           if ($subject -cne "chore(release): publish $version") { throw "Release title and version differ" }
+          if ((Get-GstReleaseKind -Branch $env:BRANCH -Version $version) -cne $kind) { throw "Release kind changed" }
+          if ($manifestName -cne (Get-GstManifestName $kind)) { throw "Unexpected manifest name $manifestName" }
           if ($env:HAS_SIGNING_KEY -ne 'true') {
             throw "The updater signing key is missing. Add the repository secrets TAURI_SIGNING_PRIVATE_KEY (the contents of gst-updater.key) and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (Settings > Secrets and variables > Actions), then rerun this workflow. Without them the release cannot be installed through 检查更新."
           }
-          if (-not (Test-Path release-staging/latest.json)) { throw "latest.json is missing: the installers were built without the updater signing key" }
+          if (-not (Test-Path "release-staging/$manifestName")) { throw "$manifestName is missing: the installers were built without the updater signing key" }
           $files = @("Global.Software.Timer_${version}_x64-setup.exe", "Global.Software.Timer_${version}_x64_en-US.msi")
-          $manifest = Get-Content -Raw release-staging/latest.json | ConvertFrom-Json
-          if ($manifest.version -cne $version) { throw "latest.json is for $($manifest.version), not $version" }
+          $manifest = Get-Content -Raw "release-staging/$manifestName" | ConvertFrom-Json
+          if ($manifest.version -cne $version) { throw "$manifestName is for $($manifest.version), not $version" }
           $setupEntry = $manifest.platforms.'windows-x86_64'
-          if (-not $setupEntry.signature -or -not $setupEntry.url.EndsWith("/v$version/$($files[0])")) { throw "latest.json does not point at the signed setup.exe" }
-          if ($setupEntry.size -ne (Get-Item "release-staging/$($files[0])").Length) { throw "latest.json lists the wrong installer size" }
+          if (-not $setupEntry.signature -or -not $setupEntry.url.EndsWith("/v$version/$($files[0])")) { throw "$manifestName does not point at the signed setup.exe" }
+          if ($setupEntry.size -ne (Get-Item "release-staging/$($files[0])").Length) { throw "$manifestName lists the wrong installer size" }
           $sums = @(Get-Content release-staging/SHA256SUMS.txt)
           if ($sums.Count -ne $files.Count) { throw "Unexpected checksum manifest" }
           $upload = foreach ($file in $files) {
@@ -134,6 +178,106 @@ jobs:
             $path
           }
           $upload += 'release-staging/SHA256SUMS.txt'
-          $upload += 'release-staging/latest.json'
-          gh release create "v$version" @upload --target $env:GITHUB_SHA --title "Global Software Timer v$version" --notes-file release-staging/RELEASE_NOTES.md
+          $upload += "release-staging/$manifestName"
+
+          $existing = Get-GstRelease "v$version"
+          if ($existing) {
+            if ($existing.isDraft) { throw "v$version exists as a draft. Publish or delete it on GitHub, then rerun this workflow." }
+            # A rerun or a re-pushed release commit built the installers again. They are not uploaded: the release
+            # keeps its own, and the channel step reads the release's own manifest, never this run's.
+            $publishedSums = Save-GstReleaseAsset -Tag "v$version" -Name 'SHA256SUMS.txt' -Directory (Join-Path $env:RUNNER_TEMP 'release-sums')
+            if (-not $publishedSums) { throw "v$version has no SHA256SUMS.txt" }
+            if ((Get-Content -Raw $publishedSums).Trim() -cne (Get-Content -Raw release-staging/SHA256SUMS.txt).Trim()) {
+              Write-Host "::warning::This run built installers that differ from those of v$version; they are not published"
+            }
+            Write-Host "::notice::Release v$version already exists; it is not created again"
+            exit 0
+          }
+          if ($kind -eq 'beta') {
+            # A beta must be newer than the beta channel; otherwise nothing is published.
+            $channel = Get-GstChannelManifest -Directory (Join-Path $env:RUNNER_TEMP 'beta-channel-check') -ExcludeTag "v$version"
+            $action = Get-GstChannelAction -Kind $kind -Exists $channel.Exists -Current $channel.Version -Candidate $version
+            if ($action -notin @('create', 'upload')) { throw "Beta $version is not newer than $($channel.Version) on the beta channel" }
+            # A prerelease, never Latest: stable users keep reading latest.json from the latest stable release.
+            gh release create "v$version" @upload --target $env:GITHUB_SHA --title "Global Software Timer v$version" --notes-file release-staging/RELEASE_NOTES.md --prerelease --latest=false
+          } else {
+            gh release create "v$version" @upload --target $env:GITHUB_SHA --title "Global Software Timer v$version" --notes-file release-staging/RELEASE_NOTES.md
+          }
           if ($LASTEXITCODE -ne 0) { throw "Release publication failed" }
+      # latest-beta.json on the fixed beta-channel prerelease always holds the newer of the latest stable and
+      # the latest beta release. Its own step, so it can be rerun alone after a failure. It always copies the
+      # manifest published with v<version>, so its signatures and sizes match the installers that release holds.
+      - name: Update the beta channel manifest
+        shell: pwsh
+        run: |
+          . ./scripts/release-channel.ps1
+          $version = $env:RELEASE_VERSION
+          $kind = $env:RELEASE_KIND
+          $published = Save-GstReleaseAsset -Tag "v$version" -Name $env:MANIFEST -Directory (Join-Path $env:RUNNER_TEMP 'release-manifest')
+          if (-not $published) { throw "v$version has no $env:MANIFEST" }
+          $publishedManifest = Get-Content -Raw -LiteralPath $published | ConvertFrom-Json
+          if ($publishedManifest.version -cne $version) { throw "The $env:MANIFEST of v$version is for $($publishedManifest.version)" }
+          $channel = Get-GstChannelManifest -Directory (Join-Path $env:RUNNER_TEMP 'beta-channel-current') -ExcludeTag "v$version"
+          $action = Get-GstChannelAction -Kind $kind -Exists $channel.Exists -Current $channel.Version -Candidate $version
+          if ($action -eq 'skip' -and $channel.FromManifest -and $channel.Version -ceq $version) {
+            # The same version again: repair a channel manifest that does not match the release's own.
+            $differences = @(Compare-GstManifest (Get-Content -Raw -LiteralPath $channel.Path | ConvertFrom-Json) $publishedManifest)
+            if ($differences.Count -gt 0) {
+              Write-Host "::warning::latest-beta.json differs from the manifest of v${version} ($($differences -join ', ')); replacing it"
+              $action = 'upload'
+            }
+          }
+          switch ($action) {
+            'refuse' { throw "Beta $version is older than $($channel.Version) on the beta channel" }
+            'skip' {
+              if (-not $channel.Exists) { Write-Host "::notice::There is no beta channel yet; nothing to update" }
+              else { Write-Host "::notice::The beta channel stays at $($channel.Version)" }
+              exit 0
+            }
+            'create' {
+              # The first beta opens the channel: a prerelease that is never Latest.
+              gh release create beta-channel --target $env:GITHUB_SHA --title "测试版更新通道" --notes "这里只放给『接收测试版』读取的清单，安装包请到对应版本页下载" --prerelease --latest=false
+              if ($LASTEXITCODE -ne 0) { throw "Could not create the beta-channel release" }
+            }
+          }
+          $next = Join-Path $env:RUNNER_TEMP 'beta-channel-next'
+          New-Item -ItemType Directory -Force -Path $next | Out-Null
+          Copy-Item -LiteralPath $published (Join-Path $next 'latest-beta.json')
+          gh release upload beta-channel (Join-Path $next 'latest-beta.json') --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload latest-beta.json" }
+      - name: Check the published releases
+        shell: pwsh
+        run: |
+          . ./scripts/release-channel.ps1
+          $version = $env:RELEASE_VERSION
+          $kind = $env:RELEASE_KIND
+          $release = Get-GstRelease "v$version"
+          if (-not $release) { throw "Release v$version is missing" }
+          $latest = Invoke-GstGh api "repos/$env:GH_REPO/releases/latest" --jq .tag_name
+          if ($latest.ExitCode -ne 0) { throw "Could not read the latest release: $($latest.Text)" }
+          $latest = $latest.Text.Trim()
+          if ($release.isDraft) { throw "v$version is still a draft" }
+          if ($kind -eq 'beta') {
+            if (-not $release.isPrerelease) { throw "v$version is not marked as a prerelease" }
+            if ($latest -ceq "v$version") { throw "v$version became the Latest release: stable users would read its assets" }
+          } else {
+            if ($release.isPrerelease) { throw "v$version is marked as a prerelease" }
+            if ($latest -cne "v$version") { throw "v$version is not the Latest release (Latest is $latest)" }
+          }
+          $channelRelease = Get-GstRelease 'beta-channel'
+          if ($channelRelease) {
+            if (-not $channelRelease.isPrerelease -or $latest -ceq 'beta-channel') { throw "beta-channel must be a prerelease and never Latest" }
+            $channel = Get-GstChannelManifest -Directory (Join-Path $env:RUNNER_TEMP 'beta-channel-published')
+            if (-not $channel.FromManifest) { throw "beta-channel has no latest-beta.json" }
+            if ((Compare-GstVersion $channel.Version $version) -lt 0) { throw "latest-beta.json is for $($channel.Version), older than $version" }
+            if ($kind -eq 'beta' -and $channel.Version -cne $version) { throw "latest-beta.json is for $($channel.Version), not $version" }
+            # The channel must be byte for byte the manifest its version's release holds: url, size, signature.
+            $sourceName = Get-GstManifestName (Get-GstVersionKind $channel.Version)
+            $source = Save-GstReleaseAsset -Tag "v$($channel.Version)" -Name $sourceName -Directory (Join-Path $env:RUNNER_TEMP 'channel-source')
+            if (-not $source) { throw "v$($channel.Version) has no $sourceName" }
+            $differences = @(Compare-GstManifest (Get-Content -Raw -LiteralPath $channel.Path | ConvertFrom-Json) (Get-Content -Raw -LiteralPath $source | ConvertFrom-Json))
+            if ($differences.Count -gt 0) { throw "latest-beta.json differs from the $sourceName of v$($channel.Version): $($differences -join ', ')" }
+          } elseif ($kind -eq 'beta') {
+            throw "The beta channel is missing after publishing $version"
+          }
+          Write-Host "v$version published as $kind; Latest is $latest; latest-beta.json is $($channel.Version)"

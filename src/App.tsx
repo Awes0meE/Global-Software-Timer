@@ -4,6 +4,7 @@ import packageJson from "../package.json";
 import { BarChart3, Cpu, History, LayoutDashboard, PanelLeftClose, PanelLeftOpen, Settings, SquareStack, Trophy } from "lucide-react";
 import {
   applyWindowCloseChoice,
+  defaultUpdateChannel,
   getAppSettings,
   getAutostartEnabled,
   getCalendarSummary,
@@ -128,6 +129,7 @@ const uiSaveErrors: Record<UiPreferenceKey, string> = {
   reduce_motion: "减少动画保存失败",
   text_size: "文字大小保存失败",
   motion_speed: "动画速度保存失败",
+  update_channel: "接收测试版保存失败",
 };
 
 const uiPreferencesOf = (settings: AppSettings): UiPreferences => ({
@@ -138,6 +140,7 @@ const uiPreferencesOf = (settings: AppSettings): UiPreferences => ({
   reduce_motion: settings.reduce_motion,
   text_size: settings.text_size,
   motion_speed: settings.motion_speed,
+  update_channel: settings.update_channel,
 });
 
 /** Before settings load: the first-frame caches, so nothing flips once they arrive. */
@@ -151,6 +154,7 @@ function cachedUiPreferences(): UiPreferences {
     reduce_motion: appearance.motion,
     text_size: "standard",
     motion_speed: "normal",
+    update_channel: defaultUpdateChannel(packageJson.version),
   };
 }
 
@@ -210,6 +214,7 @@ export default function App() {
     reduce_motion: 0,
     text_size: 0,
     motion_speed: 0,
+    update_channel: 0,
   });
   const uiWrites = useRef(Promise.resolve());
   const dashboardMountedRef = useRef(false);
@@ -584,8 +589,9 @@ export default function App() {
     trackSettingsWrite(themeWrites.current);
   };
 
-  // 主题色, 墨水屏配色, 每周起始日, 启动时打开, 减少动画: shown at once, saved in order, rolled back on failure.
-  // Saving 启动时打开 only caches it: the app opens there at its next start.
+  // 主题色, 墨水屏配色, 每周起始日, 启动时打开, 减少动画, 接收测试版: shown at once, saved in order, rolled back
+  // on failure. Saving 启动时打开 only caches it: the app opens there at its next start. Saving 接收测试版 only
+  // writes the setting: it never goes online or starts a check.
   const handleUiPreferenceChange = <K extends UiPreferenceKey>(key: K, next: UiPreferences[K]) => {
     if (!settingsLoaded || ui[key] === next) {
       return;
@@ -719,7 +725,9 @@ export default function App() {
   const { handleExport, saveAchievementPoster, showToast } = exports;
   const restore = useRestoreActions(showToast);
   const feedback = useFeedbackActions(showToast);
-  const update = useUpdateActions();
+  // 联网检查 waits for 接收测试版 (and any other setting) to be saved, so the check asks the channel shown.
+  const pendingUiWrites = useCallback(() => uiWrites.current, []);
+  const update = useUpdateActions({ pendingWrites: pendingUiWrites });
   const { reload: reloadMilestones } = milestones;
 
   const handleHeaderExport = useCallback(
@@ -987,6 +995,7 @@ export default function App() {
             key={update.dialog.kind === "consent" || update.dialog.kind === "result" ? update.dialog.kind : "update"}
             state={update.dialog}
             currentVersion={packageJson.version}
+            betaChannel={ui.update_channel === "beta"}
             checking={update.checking}
             onCheck={() => void update.check()}
             onInstall={() => void update.install()}

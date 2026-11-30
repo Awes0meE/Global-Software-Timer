@@ -1,6 +1,8 @@
 // Browser-only stand-in for @tauri-apps/api/core used by `npm run preview:ui`.
 import type { HeatmapDays } from "../../src/api";
+import packageJson from "../../package.json";
 import { ACCENT_IDS, EINK_IDS, START_PAGE_IDS } from "../../src/appearancePresets";
+import { defaultUpdateChannel } from "../../src/updateChannel";
 import { morphHold } from "../../src/timeline/morph";
 import {
   achievementsSummary,
@@ -28,6 +30,9 @@ const empty = params.has("empty");
 const focused = new Set<string>(empty ? [] : ["code", "excel", "typora", "matlab"]);
 const hidden = new Set<string>(empty ? [] : ["onedrive", "snipaste"]);
 
+// 接收测试版 unset follows this build, as default_update_channel in update.rs.
+const defaultChannel = defaultUpdateChannel(packageJson.version);
+
 // The values set_ui_preference accepts per key, default first, as the Rust enums in commands.rs.
 const uiPreferenceValues: Record<string, readonly string[]> = {
   accent: ["blue", ...ACCENT_IDS.filter((id) => id !== "blue")],
@@ -37,9 +42,11 @@ const uiPreferenceValues: Record<string, readonly string[]> = {
   reduce_motion: ["system", "reduce"],
   text_size: ["standard", "large"],
   motion_speed: ["normal", "fast", "slow"],
+  update_channel: [defaultChannel, defaultChannel === "beta" ? "stable" : "beta"],
 };
 
-// ?accent=<id> ?eink=<id> ?weekstart=sun ?startpage=<id> ?motion=reduce ?textsize=large ?motionspeed=fast|slow set the stored
+// ?accent=<id> ?eink=<id> ?weekstart=sun ?startpage=<id> ?motion=reduce ?textsize=large ?motionspeed=fast|slow
+// ?channel=beta|stable (接收测试版) set the stored
 // value only (the real app's zoom is applied in Rust, so the preview never zooms); an unknown value stays
 // the unchosen default. §J: ?startpage never opens that page, so the probe still
 // opens on 概览 unless ?page is given.
@@ -65,6 +72,7 @@ const settings: Record<string, unknown> = {
   ...uiPreference("reduce_motion", params.get("motion")),
   ...uiPreference("text_size", params.get("textsize")),
   ...uiPreference("motion_speed", params.get("motionspeed")),
+  ...uiPreference("update_channel", params.get("channel")),
 };
 let holdStartPage = params.has("startpage");
 // ?tick: each dashboard poll adds another 6 minutes to today's two readings (0, 6, 12, ... minutes), so the

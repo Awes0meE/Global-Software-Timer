@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { ExternalLink } from "lucide-react";
-import type { UpdateInfo, UpdateProgress } from "../api";
+import { isPrereleaseVersion, type UpdateInfo, type UpdateProgress } from "../api";
 import { formatFileSize } from "./RestoreDialog";
 import { useModalDialog } from "./useModalDialog";
 import "./SettingsImportDialog.css";
@@ -31,6 +31,22 @@ export function outcomeCopy(outcome: UpdateOutcome, version: string): { title: s
   }
 }
 
+/** The consent to go online; with 接收测试版 on, the check also looks for betas. */
+export function consentCopy(betaChannel: boolean): string {
+  return `检查更新需要联网。GST 只会向 GitHub 查询最新的版本号${betaChannel ? "（包括测试版）" : ""}，不会发送任何使用记录。`;
+}
+
+/** 发现新版本's 新版本 cell: a beta carries the 测试版 mark. */
+export function newVersionLabel(version: string): string {
+  return isPrereleaseVersion(version) ? `V${version} 测试版` : `V${version}`;
+}
+
+/** 发现新版本's paragraph; a beta is first said to be one that may still have problems. */
+export function foundCopy(version: string): string {
+  const copy = "更新会从 GitHub 下载安装包，装好后 GST 自动重启。更新前会先备份当前数据。";
+  return isPrereleaseVersion(version) ? `测试版可能还有问题。${copy}` : copy;
+}
+
 const MB = 1024 * 1024;
 
 /** The whole installer is in: it is verified and started, and 取消 can no longer stop it. */
@@ -50,6 +66,8 @@ interface UpdateDialogProps {
   state: UpdateDialogState;
   /** This build's version, for 已是最新版本. */
   currentVersion: string;
+  /** 接收测试版 is on: the consent says the check includes betas. */
+  betaChannel: boolean;
   /** 联网检查 is waiting for GitHub. */
   checking: boolean;
   onCheck: () => void;
@@ -64,6 +82,7 @@ interface UpdateDialogProps {
 export function UpdateDialog({
   state,
   currentVersion,
+  betaChannel,
   checking,
   onCheck,
   onInstall,
@@ -117,7 +136,7 @@ export function UpdateDialog({
           <>
             <h2 id="update-dialog-title">检查更新</h2>
             <p className="update-copy" id="update-dialog-copy">
-              检查更新需要联网。GST 只会向 GitHub 查询最新的版本号，不会发送任何使用记录。
+              {consentCopy(betaChannel)}
             </p>
             <div className="dialog-actions">
               <button ref={firstKeyRef} type="button" className="button button-secondary" onClick={onClose}>
@@ -140,7 +159,7 @@ export function UpdateDialog({
             <dl className="import-facts">
               {[
                 ["当前版本", `V${state.info.current_version}`],
-                ["新版本", `V${state.info.version}`],
+                ["新版本", newVersionLabel(state.info.version)],
                 ...(state.info.size_bytes ? [["安装包", formatFileSize(state.info.size_bytes)]] : []),
               ].map(([label, value]) => (
                 <div className="import-fact" key={label}>
@@ -150,7 +169,7 @@ export function UpdateDialog({
               ))}
             </dl>
             <p className="update-copy" id="update-dialog-copy">
-              更新会从 GitHub 下载安装包，装好后 GST 自动重启。更新前会先备份当前数据。
+              {foundCopy(state.info.version)}
             </p>
             <div className="dialog-actions">
               <button

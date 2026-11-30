@@ -13,7 +13,8 @@
 //
 // 检查更新 (nothing goes online): check_for_update finds nothing by default,
 // ?update=found finds V0.4.7 with a 6.3 MB installer, ?update=offline rejects like
-// a failed request. install_update streams fake download progress, then resolves
+// a failed request, and ?update=beta finds V0.5.0-beta.2 while 接收测试版 is on (with
+// ?channel=beta, or after the switch is turned on) and nothing while it is off. install_update streams fake download progress, then resolves
 // (the app would exit here); cancel_update stops it with update_cancelled.
 import type {
   RestorePreview,
@@ -96,6 +97,11 @@ export const PREVIEW_UPDATE: UpdateInfo = {
   version: "0.4.7",
   current_version: "0.4.6",
   size_bytes: Math.round(6.3 * 1024 * 1024),
+};
+export const PREVIEW_BETA_UPDATE: UpdateInfo = {
+  version: "0.5.0-beta.2",
+  current_version: "0.5.0-beta.1",
+  size_bytes: Math.round(6.4 * 1024 * 1024),
 };
 const UPDATE_STEP_BYTES = 400 * 1024;
 const UPDATE_STEP_MS = 120;
@@ -221,6 +227,10 @@ export function exportCommand(
       return { value: undefined };
     case "check_for_update":
       if (query("update") === "offline") throw "update_check_failed";
+      if (query("update") === "beta") {
+        // The stable channel never offers a beta (offers_update in update.rs).
+        return { value: lists.settings.update_channel === "beta" ? PREVIEW_BETA_UPDATE : null };
+      }
       return { value: query("update") === "found" ? PREVIEW_UPDATE : null };
     case "install_update":
       return { value: fakeInstall(args.onProgress) };

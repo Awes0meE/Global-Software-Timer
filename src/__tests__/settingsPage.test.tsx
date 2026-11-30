@@ -131,12 +131,14 @@ describe("设置 layout (spec §A)", () => {
       { title: "显示", rows: ["显示分钟数", "每周起始日", "文字大小", "动画速度", "减少动画"] },
       { title: "外观", rows: ["主题", "主题色", "墨水屏配色"] },
       { title: "数据", rows: ["数据文件夹", "从备份恢复"] },
-      { title: "关于与反馈", rows: ["当前版本", "报告问题", "提建议", "QQ 交流群"] },
+      { title: "关于与反馈", rows: ["当前版本", "接收测试版", "报告问题", "提建议", "QQ 交流群"] },
       { title: "隐私", rows: [] },
     ]);
 
-    // No small print under the rows (user, 2026-11-26): each row is its title and its control.
-    expect(main.querySelectorAll(".settings-row-copy span")).toHaveLength(0);
+    // No small print under the rows (user, 2026-11-26): each row is its title and its control; 接收测试版
+    // explains itself in a ? popover instead.
+    expect(main.querySelectorAll(".settings-row-copy span:not(.active-help)")).toHaveLength(0);
+    expect(main.querySelectorAll(".settings-row-copy .active-help")).toHaveLength(1);
 
     const options = (name: string) =>
       within(screen.getByRole("radiogroup", { name })).getAllByRole("radio").map((radio) => radio.textContent);
@@ -167,10 +169,12 @@ describe("设置 layout (spec §A)", () => {
     ];
     for (const radio of radios) expect(radio).toBeDisabled();
     expect(screen.getByRole("switch", { name: "减少动画" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "接收测试版" })).toBeDisabled();
 
     await act(async () => release());
     for (const radio of radios) expect(radio).toBeEnabled();
     expect(screen.getByRole("switch", { name: "减少动画" })).toBeEnabled();
+    expect(screen.getByRole("switch", { name: "接收测试版" })).toBeEnabled();
   });
 
   // One keyboard model for every radio group on the page: Tab reaches the chosen option, the arrow keys,
@@ -899,5 +903,102 @@ describe("设置 关于与反馈", () => {
     } finally {
       Reflect.deleteProperty(navigator, "clipboard");
     }
+  });
+});
+
+// v0.5.0 接收测试版: the channel 检查更新… asks for. The switch only saves `ui.update_channel`; Rust reads it
+// at the moment of a check, so turning it on or off never goes online.
+describe("设置 接收测试版", () => {
+  const betaSwitch = () => screen.getByRole("switch", { name: "接收测试版" });
+
+  it("sits right after 当前版本, off by default on a stable build", async () => {
+    await openSettings();
+    const rows = Array.from(group("关于与反馈").querySelectorAll(".settings-row-copy strong")).map(
+      (strong) => strong.textContent,
+    );
+    expect(rows.slice(0, 2)).toEqual(["当前版本", "接收测试版"]);
+    expect(within(rowOf("接收测试版")).getByRole("switch")).toBe(betaSwitch());
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "false");
+    expect(within(rowOf("接收测试版")).getByText("已关闭")).toBeInTheDocument();
+  });
+
+  it("saves the channel through set_ui_preference and calls nothing else, in either direction", async () => {
+    await openSettings();
+    const before = mockInvoke.mock.calls.length;
+
+    await userEvent.click(betaSwitch());
+    await waitFor(() => expect(uiSaves()).toEqual([{ key: "update_channel", value: "beta" }]));
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "true");
+    expect(within(rowOf("接收测试版")).getByText("已开启")).toBeInTheDocument();
+
+    await userEvent.click(betaSwitch());
+    await waitFor(() => expect(uiSaves()).toHaveLength(2));
+    expect(uiSaves()[1]).toEqual({ key: "update_channel", value: "stable" });
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "false");
+
+    // Nothing goes online: no check, no browser link, only the two saves.
+    expect(mockInvoke.mock.calls.slice(before).map(([name]) => name)).toEqual(["set_ui_preference", "set_ui_preference"]);
+    expect(calls("check_for_update")).toEqual([]);
+    expect(screen.queryByRole("dialog", { name: "检查更新" })).toBeNull();
+  });
+
+  it("shows the stored choice, and the derived default the backend sends for a beta installed by hand", async () => {
+    settings = { ...settings, update_channel: "beta", update_channel_configured: false };
+    await openSettings();
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "true");
+    cleanup();
+
+    settings = { ...settings, update_channel: "stable", update_channel_configured: true };
+    await openSettings();
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("rolls back with 接收测试版保存失败 when the save fails", async () => {
+    overrides.set_ui_preference = async () => {
+      throw "ui_preference_invalid_value";
+    };
+    await openSettings();
+    await userEvent.click(betaSwitch());
+    expect(await screen.findByText("接收测试版保存失败")).toBeInTheDocument();
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "false");
+  });
+
+  it("explains itself in a ? popover, not in small print", async () => {
+    await openSettings();
+    await userEvent.click(within(rowOf("接收测试版")).getByRole("button", { name: "什么是测试版" }));
+    const help = screen.getByRole("dialog", { name: "什么是测试版？" });
+    expect(help).toHaveTextContent("测试版是下一个稳定版的候选，比稳定版早几天发布，可能还有问题。");
+    expect(help).toHaveTextContent("打开后，「检查更新…」也会提示测试版，联网前仍然每次先问你。");
+    expect(help).toHaveTextContent("关掉后不会退回旧版本，等有比现在更新的稳定版时再提示。");
+    expect(calls("check_for_update")).toEqual([]);
+  });
+
+  it("is carried by a settings import, previewed as 已关闭 → 已开启", async () => {
+    overrides.pick_settings_import = () => ({
+      import_id: "import-1",
+      changes: [{ key: "update_channel", from: "stable", to: "beta" }],
+      focused_added: 0,
+      hidden_added: 0,
+      unmatched: 0,
+      conflicts: 0,
+    });
+    overrides.apply_settings_import = () => {
+      settings = { ...settings, update_channel: "beta", update_channel_configured: true };
+      return { focused_added: 0, hidden_added: 0, unmatched: 0, conflicts: 0 };
+    };
+    await openSettings();
+    expect(betaSwitch()).toHaveAttribute("aria-checked", "false");
+
+    await userEvent.click(screen.getByRole("button", { name: "迁移与备份" }));
+    await userEvent.click(within(screen.getByRole("menu", { name: "迁移与备份" })).getByRole("menuitem", { name: /导入设置/ }));
+    const dialog = await screen.findByRole("dialog", { name: "导入设置" });
+    const fact = within(dialog).getByText("接收测试版").closest(".import-fact") as HTMLElement;
+    expect(fact).toHaveTextContent("已关闭");
+    expect(fact).toHaveTextContent("已开启");
+    await userEvent.click(within(dialog).getByRole("button", { name: "导入" }));
+
+    await waitFor(() => expect(betaSwitch()).toHaveAttribute("aria-checked", "true"));
+    expect(uiSaves()).toEqual([]);
+    expect(calls("check_for_update")).toEqual([]);
   });
 });

@@ -24,6 +24,18 @@ describe("preview mock update", () => {
     await expect(invoke("check_for_update")).rejects.toBe("update_check_failed");
   });
 
+  it("finds V0.5.0-beta.2 with ?update=beta only while 接收测试版 is on", async () => {
+    withQuery("?update=beta");
+    await expect(invoke("check_for_update")).resolves.toBeNull();
+    await invoke("set_ui_preference", { key: "update_channel", value: "beta" });
+    await expect(invoke<UpdateInfo>("check_for_update")).resolves.toMatchObject({
+      version: "0.5.0-beta.2",
+      current_version: "0.5.0-beta.1",
+    });
+    await invoke("set_ui_preference", { key: "update_channel", value: "stable" });
+    await expect(invoke("check_for_update")).resolves.toBeNull();
+  });
+
   it("streams progress to the whole installer, then resolves", async () => {
     const progress: UpdateProgress[] = [];
     const channel = new Channel<UpdateProgress>((message) => progress.push(message));

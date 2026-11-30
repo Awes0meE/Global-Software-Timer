@@ -2653,6 +2653,13 @@ mark {
   font-weight: 500;
 }
 
+/* A title with its ? popover (接收测试版): the ? sits 6px after the title. */
+.settings-row-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .settings-row-control {
   display: flex;
   align-items: center;
