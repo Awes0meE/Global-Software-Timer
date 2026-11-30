@@ -355,6 +355,47 @@ describe("检查更新 with 接收测试版", () => {
     expect(calls("check_for_update")).toHaveLength(0);
   });
 
+  it("checks only once a 接收测试版 save still being written has finished", async () => {
+    withChannel("stable");
+    let saved!: () => void;
+    overrides.set_ui_preference = () => new Promise<void>((resolve) => (saved = resolve));
+    await openSettings();
+    await userEvent.click(screen.getByRole("switch", { name: "接收测试版" }));
+    await userEvent.click(screen.getByRole("button", { name: "检查更新…" }));
+    const dialog = screen.getByRole("dialog", { name: "检查更新" });
+    expect(dialog).toHaveAccessibleDescription(
+      "检查更新需要联网。GST 只会向 GitHub 查询最新的版本号（包括测试版），不会发送任何使用记录。",
+    );
+    await userEvent.click(within(dialog).getByRole("button", { name: "联网检查" }));
+    expect(within(dialog).getByRole("button", { name: "联网检查" })).toHaveAttribute("aria-busy", "true");
+    expect(calls("check_for_update")).toHaveLength(0);
+
+    await act(async () => saved());
+    await screen.findByRole("dialog", { name: "已是最新版本" });
+    expect(calls("check_for_update")).toHaveLength(1);
+    // The save was asked for before the check.
+    const order = mockInvoke.mock.calls.map(([name]) => name).filter((name) => name === "set_ui_preference" || name === "check_for_update");
+    expect(order).toEqual(["set_ui_preference", "check_for_update"]);
+  });
+
+  it("sends nothing when the consent is cancelled while a save is still being written", async () => {
+    withChannel("stable");
+    let saved!: () => void;
+    overrides.set_ui_preference = () => new Promise<void>((resolve) => (saved = resolve));
+    await openSettings();
+    await userEvent.click(screen.getByRole("switch", { name: "接收测试版" }));
+    await userEvent.click(screen.getByRole("button", { name: "检查更新…" }));
+    const dialog = screen.getByRole("dialog", { name: "检查更新" });
+    await userEvent.click(within(dialog).getByRole("button", { name: "联网检查" }));
+    await userEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    await act(async () => saved());
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(calls("check_for_update")).toHaveLength(0);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("marks a beta in 发现新版本 and warns that it may still have problems", async () => {
     withChannel("beta");
     overrides.check_for_update = () => beta;

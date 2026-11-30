@@ -8,7 +8,15 @@ import { downloadFinished, type UpdateDialogState } from "./components/UpdateDia
  * A newer release opens 发现新版本, whose 更新并重启 backs up, downloads and installs; the app then exits
  * and the installer starts the new version. Every other ending is a 确定 dialog (v0.4.7), not a toast.
  */
-export function useUpdateActions() {
+export interface UpdateActionsOptions {
+  /**
+   * Settings saves still under way (接收测试版 among them). 联网检查 waits for them, so Rust reads the channel the
+   * consent dialog names; a dialog closed meanwhile sends nothing. It never rejects.
+   */
+  pendingWrites?: () => Promise<unknown>;
+}
+
+export function useUpdateActions({ pendingWrites }: UpdateActionsOptions = {}) {
   const [dialog, setDialog] = useState<UpdateDialogState | null>(null);
   const [checking, setChecking] = useState(false);
   // Every open and close starts a new run; a check or an update of an earlier run is ignored.
@@ -28,6 +36,9 @@ export function useUpdateActions() {
     checkingRunRef.current = run;
     setChecking(true);
     try {
+      await pendingWrites?.();
+      // Cancelled while a save was still being written: nothing goes online.
+      if (run !== runRef.current) return;
       const info = await checkForUpdate();
       if (run !== runRef.current) return;
       if (info) {
@@ -44,7 +55,7 @@ export function useUpdateActions() {
         setChecking(false);
       }
     }
-  }, []);
+  }, [pendingWrites]);
 
   const close = useCallback(() => {
     if (dialog?.kind === "installing") {

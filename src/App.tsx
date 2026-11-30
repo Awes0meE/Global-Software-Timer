@@ -725,7 +725,9 @@ export default function App() {
   const { handleExport, saveAchievementPoster, showToast } = exports;
   const restore = useRestoreActions(showToast);
   const feedback = useFeedbackActions(showToast);
-  const update = useUpdateActions();
+  // 联网检查 waits for 接收测试版 (and any other setting) to be saved, so the check asks the channel shown.
+  const pendingUiWrites = useCallback(() => uiWrites.current, []);
+  const update = useUpdateActions({ pendingWrites: pendingUiWrites });
   const { reload: reloadMilestones } = milestones;
 
   const handleHeaderExport = useCallback(
