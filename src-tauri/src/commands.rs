@@ -2195,6 +2195,104 @@ fn runtime_status_for_app_ids(
     status
 }
 
+/// The reads behind the page commands, on a plain `Store` at a given time with
+/// no live process sample, for integration tests that cannot build a Tauri
+/// `State` (`tests/upgrade_matrix_tests.rs`).
+#[doc(hidden)]
+pub mod page_reads {
+    use super::*;
+
+    /// `get_dashboard_summary`; `date` `None` is the local day of `now`.
+    pub fn dashboard(
+        store: &Store,
+        date: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<DashboardSummary, String> {
+        dashboard_in(store, date, now, &Local)
+    }
+
+    /// `dashboard` with the day bounds taken in `tz` instead of the machine's zone.
+    pub fn dashboard_in<Tz: TimeZone>(
+        store: &Store,
+        date: Option<&str>,
+        now: DateTime<Utc>,
+        tz: &Tz,
+    ) -> Result<DashboardSummary, String> {
+        let day = SummaryDay::resolve_in(date, now, tz)?;
+        dashboard_summary_from_store(store, day, &HashMap::new(), None)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `get_background_page_summary`; `date` `None` is the local day of `now`.
+    pub fn background_page(
+        store: &Store,
+        date: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Result<BackgroundPageSummary, String> {
+        let day = SummaryDay::resolve_in(date, now, &Local)?;
+        background_page_summary_from_store(store, day, Vec::new(), 4)
+            .map_err(|error| error.to_string())
+    }
+
+    /// `get_software_page_summary` for the local day of `now`.
+    pub fn software_page(store: &Store, now: DateTime<Utc>) -> Result<SoftwarePageSummary, String> {
+        let day_start = local_date_start_utc(now.with_timezone(&Local).date_naive());
+        software_page_summary_from_store(store, day_start, now, &HashMap::new())
+            .map_err(|error| error.to_string())
+    }
+
+    pub fn calendar(store: &Store, today: NaiveDate) -> Result<CalendarSummary, String> {
+        calendar_summary_from_store(store, today).map_err(|error| error.to_string())
+    }
+
+    pub fn timeline(
+        store: &Store,
+        date: &str,
+        include_hidden: bool,
+        now: DateTime<Utc>,
+    ) -> Result<TimelineSummary, String> {
+        timeline_summary_from_store(store, date, include_hidden, now)
+    }
+
+    pub fn statistics(
+        store: &Store,
+        start: &str,
+        end: &str,
+        include_hidden: bool,
+    ) -> Result<StatisticsSummary, String> {
+        statistics_summary_from_store(store, start, end, include_hidden)
+    }
+
+    pub fn statistics_export(
+        store: &Store,
+        start: &str,
+        end: &str,
+        include_hidden: bool,
+    ) -> Result<StatisticsExport, String> {
+        statistics_export_from_store(store, start, end, include_hidden)
+    }
+
+    pub fn achievements(
+        store: &Store,
+        heatmap_days: u32,
+        include_hidden: bool,
+        today: NaiveDate,
+    ) -> Result<AchievementsSummary, String> {
+        achievements_summary_from_store(store, heatmap_days, include_hidden, today)
+    }
+
+    pub fn milestone_software(
+        store: &Store,
+        include_hidden: bool,
+    ) -> Result<Vec<MilestoneSoftware>, String> {
+        milestone_software_from_store(store, include_hidden).map_err(|error| error.to_string())
+    }
+
+    pub fn app_settings(store: &Store) -> Result<AppSettings, String> {
+        app_settings_from_store(store).map_err(|error| error.to_string())
+    }
+}
+
 #[cfg(test)]
 mod background_row_tests {
     use super::*;
