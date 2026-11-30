@@ -31,7 +31,22 @@ describe("preview mock display preferences", () => {
       text_size_configured: false,
       motion_speed: "normal",
       motion_speed_configured: false,
+      update_channel: "stable",
+      update_channel_configured: false,
     });
+  });
+
+  it("takes 接收测试版 from ?channel and saves it like the backend", async () => {
+    const invoke = await mockAt("?channel=beta");
+    await expect(invoke<AppSettings>("get_app_settings")).resolves.toMatchObject({
+      update_channel: "beta",
+      update_channel_configured: true,
+    });
+    await invoke("set_ui_preference", { key: "update_channel", value: "stable" });
+    await expect(invoke<AppSettings>("get_app_settings")).resolves.toMatchObject({ update_channel: "stable" });
+    await expect(invoke("set_ui_preference", { key: "update_channel", value: "nightly" })).rejects.toBe(
+      "ui_preference_invalid_value",
+    );
   });
 
   it("takes each preference from the query", async () => {

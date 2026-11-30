@@ -22,7 +22,8 @@ vi.mock("@tauri-apps/plugin-autostart", () => ({
 import packageJson from "../../package.json";
 import App from "../App";
 import type { UpdateProgress } from "../api";
-import { downloadFinished, formatDownloadProgress } from "../components/UpdateDialog";
+import { consentCopy, downloadFinished, formatDownloadProgress, foundCopy, newVersionLabel } from "../components/UpdateDialog";
+import { defaultUpdateChannel, getAppSettings, isPrereleaseVersion } from "../api";
 import { paintInitialAppearance } from "../appearance";
 
 const TODAY = "2026-11-24";
@@ -311,6 +312,113 @@ describe("正在更新", () => {
       expect(screen.queryByRole("alertdialog")).toBeNull();
     },
   );
+});
+
+// v0.5.0 接收测试版: the consent names betas while the switch is on; a beta found is marked as one.
+describe("检查更新 with 接收测试版", () => {
+  const withChannel = (channel: "stable" | "beta", configured = true) => {
+    const base = defaults.get_app_settings(undefined) as Record<string, unknown>;
+    overrides.get_app_settings = () => ({ ...base, update_channel: channel, update_channel_configured: configured });
+  };
+  const beta = { version: "0.5.0-beta.2", current_version: "0.5.0-beta.1", size_bytes: Math.round(6.4 * MB) };
+
+  it("says the check includes betas while the switch is on, and still checks only on 联网检查", async () => {
+    withChannel("beta");
+    const dialog = await openConsent();
+    expect(dialog).toHaveAccessibleDescription(
+      "检查更新需要联网。GST 只会向 GitHub 查询最新的版本号（包括测试版），不会发送任何使用记录。",
+    );
+    expect(calls("check_for_update")).toHaveLength(0);
+    await userEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(calls("check_for_update")).toHaveLength(0);
+
+    // Consent is never remembered: the next 检查更新… asks again.
+    await userEvent.click(screen.getByRole("button", { name: "检查更新…" }));
+    const again = screen.getByRole("dialog", { name: "检查更新" });
+    await userEvent.click(within(again).getByRole("button", { name: "联网检查" }));
+    await screen.findByRole("dialog", { name: "已是最新版本" });
+    // The frontend names no address and no channel: Rust reads the stored one.
+    expect(calls("check_for_update")).toEqual([["check_for_update"]]);
+  });
+
+  it("keeps the v0.4.6 consent while the switch is off, and follows the switch at once", async () => {
+    withChannel("stable");
+    const dialog = await openConsent();
+    expect(dialog).toHaveAccessibleDescription("检查更新需要联网。GST 只会向 GitHub 查询最新的版本号，不会发送任何使用记录。");
+    await userEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+
+    await userEvent.click(screen.getByRole("switch", { name: "接收测试版" }));
+    await userEvent.click(screen.getByRole("button", { name: "检查更新…" }));
+    expect(screen.getByRole("dialog", { name: "检查更新" })).toHaveAccessibleDescription(
+      "检查更新需要联网。GST 只会向 GitHub 查询最新的版本号（包括测试版），不会发送任何使用记录。",
+    );
+    expect(calls("check_for_update")).toHaveLength(0);
+  });
+
+  it("marks a beta in 发现新版本 and warns that it may still have problems", async () => {
+    withChannel("beta");
+    overrides.check_for_update = () => beta;
+    const consent = await openConsent();
+    await userEvent.click(within(consent).getByRole("button", { name: "联网检查" }));
+    const dialog = await screen.findByRole("dialog", { name: "发现新版本" });
+    const facts = Array.from(dialog.querySelectorAll(".import-fact")).map((fact) => [
+      fact.querySelector("dt")?.textContent,
+      fact.querySelector("dd")?.textContent,
+    ]);
+    expect(facts).toEqual([
+      ["当前版本", "V0.5.0-beta.1"],
+      ["新版本", "V0.5.0-beta.2 测试版"],
+      ["安装包", "6.4 MB"],
+    ]);
+    expect(dialog).toHaveAccessibleDescription(
+      "测试版可能还有问题。更新会从 GitHub 下载安装包，装好后 GST 自动重启。更新前会先备份当前数据。",
+    );
+  });
+
+  it("does not mark a stable release found on the beta channel", async () => {
+    withChannel("beta");
+    overrides.check_for_update = () => ({ version: "0.5.0", current_version: "0.5.0-beta.2", size_bytes: null });
+    const consent = await openConsent();
+    await userEvent.click(within(consent).getByRole("button", { name: "联网检查" }));
+    const dialog = await screen.findByRole("dialog", { name: "发现新版本" });
+    expect(within(dialog).getByText("V0.5.0")).toBeInTheDocument();
+    expect(dialog).not.toHaveTextContent("测试版");
+  });
+
+  it("words the consent, the version cell and the paragraph per channel and version", () => {
+    expect(consentCopy(false)).toBe("检查更新需要联网。GST 只会向 GitHub 查询最新的版本号，不会发送任何使用记录。");
+    expect(consentCopy(true)).toBe("检查更新需要联网。GST 只会向 GitHub 查询最新的版本号（包括测试版），不会发送任何使用记录。");
+    expect(newVersionLabel("0.5.0-beta.10")).toBe("V0.5.0-beta.10 测试版");
+    expect(newVersionLabel("0.5.0")).toBe("V0.5.0");
+    expect(foundCopy("0.5.0").startsWith("测试版")).toBe(false);
+    expect(foundCopy("0.5.1-beta.1").startsWith("测试版可能还有问题。")).toBe(true);
+  });
+});
+
+// An unset 接收测试版 follows the running build: on for a beta installed by hand, off for a stable build.
+describe("接收测试版 default", () => {
+  it("is on for a prerelease build and off for a stable one", () => {
+    expect(defaultUpdateChannel("0.5.0-beta.1")).toBe("beta");
+    expect(defaultUpdateChannel("0.5.0-beta.10")).toBe("beta");
+    expect(defaultUpdateChannel("0.4.11")).toBe("stable");
+    expect(defaultUpdateChannel("0.5.0")).toBe("stable");
+    expect(defaultUpdateChannel("0.5.0+build.7")).toBe("stable");
+    expect(isPrereleaseVersion("0.5.0-beta.1+build.7")).toBe(true);
+  });
+
+  it("falls back to this build's default when the backend sends no channel or an unknown one", async () => {
+    const expected = defaultUpdateChannel(packageJson.version);
+    for (const value of [undefined, "nightly", 1]) {
+      mockInvoke.mockImplementationOnce(async () => ({ update_channel: value, update_channel_configured: true }));
+      const settings = await getAppSettings();
+      expect(settings.update_channel).toBe(expected);
+      expect(settings.update_channel_configured).toBe(false);
+    }
+    for (const value of ["stable", "beta"] as const) {
+      mockInvoke.mockImplementationOnce(async () => ({ update_channel: value, update_channel_configured: false }));
+      await expect(getAppSettings()).resolves.toMatchObject({ update_channel: value, update_channel_configured: false });
+    }
+  });
 });
 
 describe("update progress formatting", () => {
