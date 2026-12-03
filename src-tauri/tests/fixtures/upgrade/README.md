@@ -67,8 +67,12 @@ tag of the group:
 | `v0.4.4.sqlite3` | v0.4.4 | | 3 | first/last_recorded_at |
 | `v0.4.8.sqlite3` | v0.4.8 | v0.4.5, v0.4.6, v0.4.7 | 3 | first/last_recorded_at |
 | `v0.4.9.sqlite3` | v0.4.9 | | 3 | + tray_seconds |
-| `v0.4.11.sqlite3` | v0.4.11 | v0.4.10 | 3 | + tray_seconds |
+| `v0.4.11.sqlite3` | v0.4.11 | v0.4.10, v0.5.0-beta.1, v0.5.0 | 3 | + tray_seconds |
 | `chain.sqlite3` | every tag above, in order (v0.4.9 start-up only) | | 3 | + tray_seconds |
+
+v0.5.0-beta.1 and v0.5.0 left `src-tauri/src/storage.rs` byte-identical to
+v0.4.11 (checked with `git diff v0.4.11 v0.5.0-beta.1 -- src-tauri/src/storage.rs`),
+so the v0.4.11 sample covers them and no new sample was made.
 
 `chain.sqlite3` is one file that each of those tags in turn opened, migrated
 and recorded two days into, the way a database that started at v0.1.0 went

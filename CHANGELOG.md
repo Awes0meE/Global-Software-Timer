@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.5.0-beta.1 - 2026-11-30
+## v0.5.0 - 2026-12-03
 
 - The `时间轴` page opens in the sidebar (`Ctrl+5`). It shows one day, to the second, from the local timeline GST has recorded since v0.3.1, and has the same `‹ date ›` keys, calendar and `今天` key as `概览` and `后台` (`Ctrl+←` / `Ctrl+→` too); the day it shows is its own and is never saved, so opening the page from the sidebar always starts on today. It opens at `自动`, which fits the 视窗 to the part of the day that has records (a short stretch far from the rest becomes a small label at the left end); the header also offers `24小时`, `6小时`, `1小时` and `10分钟`.
 - At the top of the page an e-ink screen holds the `回放` key and four readings about the whole day: `最长连续专注` (with that stretch's software and times), `专注软件`, `挂机` and `切换`. The `回放` key is a thin ring of the day's 专注 (00:00 at the top, clockwise) around a play triangle, with a tower-clock hand pointing at the moment shown.
@@ -15,6 +15,7 @@
 - Fix (tracking): 专注 is no longer credited while the foreground window cannot be seen. A dismissed tray popup or launcher bar could stay the foreground window while hidden, so after the user left the computer it kept collecting 专注 (mostly 挂机) for hours. A foreground window that is hidden, minimized, cloaked by Windows or at most 1 pixel wide or high now counts as no software's 专注 (the desktop or unrecognised software); recorded and active time are unchanged, and visible popups, tool windows and fullscreen windows still count. This affects new records only: what was recorded before stays as it is. GST reads only the window's visibility, minimized and cloaked state and its size for this, never its title.
 - Days from before the per-segment records (v0.3.1) show only which software ran, without 专注, 活跃 or 窗口; a day without any record says `这一天没有记录`. Today's timeline refreshes every minute without moving the 视窗, the line or the spotlight.
 - The page only reads the existing `get_timeline_summary` command: no new collection, no schema change (still schema 3), no new plugin and no network access.
+- Tried as `v0.5.0-beta.1` (2026-11-30), the first beta published from the version branch; it ran for three days with no problem reported.
 
 ## v0.4.11 - 2026-11-29
 
