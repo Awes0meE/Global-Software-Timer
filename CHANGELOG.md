@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix (tracking): a program that has only a tray icon is now credited 窗口, not 后台, while it is the one in focus. Its focused window is not on the taskbar (a launcher's popup, a game-streaming client's full-screen view), so it used to collect 专注 with no 窗口 at all, and the `软件` page could show hours of 专注 next to 0 窗口, against 运行 ⊇ 窗口 ⊇ 专注 in `docs/time-naming.md`. Its status reads `窗口运行` while it is in focus. New records only: earlier days keep what they recorded, and the timeline still counts 专注 as 窗口 for them. No schema change (still schema 3).
+
 ## v0.5.0 - 2026-12-03
 
 - The `时间轴` page opens in the sidebar (`Ctrl+5`). It shows one day, to the second, from the local timeline GST has recorded since v0.3.1, and has the same `‹ date ›` keys, calendar and `今天` key as `概览` and `后台` (`Ctrl+←` / `Ctrl+→` too); the day it shows is its own and is never saved, so opening the page from the sidebar always starts on today. It opens at `自动`, which fits the 视窗 to the part of the day that has records (a short stretch far from the rest becomes a small label at the left end); the header also offers `24小时`, `6小时`, `1小时` and `10分钟`.
