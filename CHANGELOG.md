@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Fix: the selected key's glide in the sidebar no longer stutters on the first visit to a page, and the key no longer blinks when the glide ends. The glide now runs on transform alone wherever the keys are the same size, so a page loading on the main thread cannot hold it up; and at the end the key gets its face back before its own colour transition returns, instead of fading in again from transparent. Segmented controls keep gliding their width as before.
 - Fix (tracking): a program that has only a tray icon is now credited 窗口, not 后台, while it is the one in focus. Its focused window is not on the taskbar (a launcher's popup, a game-streaming client's full-screen view), so it used to collect 专注 with no 窗口 at all, and the `软件` page could show hours of 专注 next to 0 窗口, against 运行 ⊇ 窗口 ⊇ 专注 in `docs/time-naming.md`. Its status reads `窗口运行` while it is in focus. New records only: earlier days keep what they recorded, and the timeline still counts 专注 as 窗口 for them. No schema change (still schema 3).
 
 ## v0.5.0 - 2026-12-03

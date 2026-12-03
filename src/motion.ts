@@ -302,19 +302,26 @@ export function useSelectionGlide(
     target.style.setProperty("background", "transparent");
     target.style.setProperty("box-shadow", "none");
 
+    const offset = `translate(${from.x - to.x}px, ${from.y - to.y}px)`;
+    // Keys of one size (the sidebar) glide on transform alone, which the compositor runs even while the
+    // main thread is busy, as on the first visit to a page that still has to load and render.
+    const sameSize = from.width === to.width && from.height === to.height;
     const animation = puck.animate(
-      [
-        {
-          transform: `translate(${from.x - to.x}px, ${from.y - to.y}px)`,
-          width: `${from.width}px`,
-          height: `${from.height}px`,
-        },
-        { transform: "none", width: `${to.width}px`, height: `${to.height}px` },
-      ],
+      sameSize
+        ? [{ transform: offset }, { transform: "none" }]
+        : [
+            { transform: offset, width: `${from.width}px`, height: `${from.height}px` },
+            { transform: "none", width: `${to.width}px`, height: `${to.height}px` },
+          ],
       { duration: 340 * motionScale(), easing: MOTION_EASE },
     );
     const handOver = () => {
       puck.remove();
+      // Give the key its face back while its own transition is still off, and commit that style, so
+      // putting the transition back cannot fade the face in from transparent (a blink after the glide).
+      target.style.removeProperty("background");
+      target.style.removeProperty("box-shadow");
+      void window.getComputedStyle(target).backgroundColor;
       if (saved === null) target.removeAttribute("style");
       else target.setAttribute("style", saved);
     };

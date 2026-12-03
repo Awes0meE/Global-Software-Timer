@@ -168,13 +168,49 @@ describe("useContentSwap", () => {
 
 /** Element.animate is missing from jsdom: a recording stand-in. */
 function stubAnimate() {
-  const calls: { target: Element; keyframes: Keyframe[] }[] = [];
+  const calls: { target: Element; keyframes: Keyframe[]; finish: () => void }[] = [];
   const original = Element.prototype.animate;
   Element.prototype.animate = function (this: Element, keyframes: Keyframe[] | PropertyIndexedKeyframes | null) {
-    calls.push({ target: this, keyframes: keyframes as Keyframe[] });
-    return { addEventListener: () => {}, finish: () => {} } as unknown as Animation;
+    const listeners: (() => void)[] = [];
+    const finish = () => listeners.splice(0).forEach((listener) => listener());
+    calls.push({ target: this, keyframes: keyframes as Keyframe[], finish });
+    return {
+      addEventListener: (type: string, listener: () => void) => {
+        if (type === "finish") listeners.push(listener);
+      },
+      finish,
+    } as unknown as Animation;
   };
   return { calls, restore: () => (Element.prototype.animate = original) };
+}
+
+/** Two keys in a container; the first starts selected and the hook then moves to the second. */
+function glideBetween(firstRect: DOMRect, secondRect: DOMRect) {
+  const container = document.createElement("div");
+  const first = document.createElement("button");
+  const second = document.createElement("button");
+  container.append(first, second);
+  document.body.append(container);
+  container.getBoundingClientRect = () => rect(0, 0, 300, 200);
+  first.getBoundingClientRect = () => firstRect;
+  second.getBoundingClientRect = () => secondRect;
+  first.className = "is-selected";
+  const { rerender } = renderHook(
+    ({ selected }: { selected: string }) => {
+      const ref = useRef<HTMLDivElement>(container);
+      useSelectionGlide(ref, ".is-selected", selected);
+    },
+    { initialProps: { selected: "first" } },
+  );
+  return {
+    container,
+    second,
+    select: () => {
+      first.className = "";
+      second.className = "is-selected";
+      rerender({ selected: "second" });
+    },
+  };
 }
 
 function rect(left: number, top: number, width: number, height: number): DOMRect {
@@ -182,35 +218,59 @@ function rect(left: number, top: number, width: number, height: number): DOMRect
 }
 
 describe("useSelectionGlide", () => {
-  it("glides from where the previously selected key is now, wearing the selected face", () => {
+  it("glides from where the previously selected key is now, on transform alone for keys of one size", () => {
     const { calls, restore } = stubAnimate();
     try {
-      const container = document.createElement("div");
-      const first = document.createElement("button");
-      const second = document.createElement("button");
-      container.append(first, second);
-      document.body.append(container);
-      container.getBoundingClientRect = () => rect(0, 0, 300, 200);
       // The first key moved (the sidebar folded) after it was selected: the glide starts from where it is now.
-      first.getBoundingClientRect = () => rect(10, 40, 60, 44);
-      second.getBoundingClientRect = () => rect(10, 100, 60, 44);
-      first.className = "is-selected";
-
-      const { rerender } = renderHook(
-        ({ selected }: { selected: string }) => {
-          const ref = useRef<HTMLDivElement>(container);
-          useSelectionGlide(ref, ".is-selected", selected);
-        },
-        { initialProps: { selected: "first" } },
-      );
-      first.className = "";
-      second.className = "is-selected";
-      rerender({ selected: "second" });
+      const { container, second, select } = glideBetween(rect(10, 40, 60, 44), rect(10, 100, 60, 44));
+      select();
 
       const glide = calls.find((call) => (call.target as HTMLElement).classList.contains("glide-puck"));
-      expect(glide?.keyframes[0]).toMatchObject({ transform: "translate(0px, -60px)", width: "60px", height: "44px" });
+      // Transform only, so the compositor runs it even while a page is loading on the main thread.
+      expect(glide?.keyframes).toEqual([{ transform: "translate(0px, -60px)" }, { transform: "none" }]);
       // The key's own transition is stopped before its face is copied.
       expect(second.style.transition).toBe("none");
+      container.remove();
+    } finally {
+      restore();
+    }
+  });
+
+  it("also glides the size between keys of different widths", () => {
+    const { calls, restore } = stubAnimate();
+    try {
+      const { container, select } = glideBetween(rect(10, 10, 40, 28), rect(60, 10, 80, 28));
+      select();
+
+      const glide = calls.find((call) => (call.target as HTMLElement).classList.contains("glide-puck"));
+      expect(glide?.keyframes).toEqual([
+        { transform: "translate(-50px, 0px)", width: "40px", height: "28px" },
+        { transform: "none", width: "80px", height: "28px" },
+      ]);
+      container.remove();
+    } finally {
+      restore();
+    }
+  });
+
+  it("hands the face back to the key before its transition returns, so it does not blink", () => {
+    const { calls, restore } = stubAnimate();
+    try {
+      const { container, second, select } = glideBetween(rect(10, 40, 60, 44), rect(10, 100, 60, 44));
+      select();
+      const transitionWhenFaceReturns: string[] = [];
+      const removeProperty = second.style.removeProperty.bind(second.style);
+      second.style.removeProperty = (name: string) => {
+        if (name === "background") transitionWhenFaceReturns.push(second.style.transition);
+        return removeProperty(name);
+      };
+
+      calls.find((call) => (call.target as HTMLElement).classList.contains("glide-puck"))?.finish();
+
+      // Had the transition come back first, the face would fade in from transparent after the glide.
+      expect(transitionWhenFaceReturns).toEqual(["none"]);
+      expect(second.getAttribute("style")).toBeNull();
+      expect(container.querySelector(".glide-puck")).toBeNull();
       container.remove();
     } finally {
       restore();
