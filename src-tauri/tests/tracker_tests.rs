@@ -1963,19 +1963,20 @@ fn timeline_window_span_follows_window_then_tray_then_window() {
     let mut rig = Rig::new();
     let window = [windowed_weixin()];
     let tray = [tray_weixin()];
-    // Window, window, window, tray, tray, window, gone, window.
-    let script: [&[ProcessSnapshot]; 8] = [
-        &window,
-        &window,
-        &window,
-        &tray,
-        &tray,
-        &window,
-        &[],
-        &window,
+    // Window, window, window, tray, tray, window, gone, window; the user looks
+    // elsewhere (no countable foreground app) while it sits in the tray.
+    let script: [(&[ProcessSnapshot], Option<u32>); 8] = [
+        (&window, Some(70)),
+        (&window, Some(70)),
+        (&window, Some(70)),
+        (&tray, None),
+        (&tray, None),
+        (&window, Some(70)),
+        (&[], Some(70)),
+        (&window, Some(70)),
     ];
-    for (k, processes) in script.into_iter().enumerate() {
-        rig.tick(after(5 * k as i64), FIVE, processes, Some(70), true);
+    for (k, (processes, focus)) in script.into_iter().enumerate() {
+        rig.tick(after(5 * k as i64), FIVE, processes, focus, true);
     }
     let weixin = rig.identity("Weixin.exe");
     assert_eq!(
@@ -1986,7 +1987,6 @@ fn timeline_window_span_follows_window_then_tray_then_window() {
             span(&weixin, 30, 35, 5, "window_opened"),
         ]
     );
-    // Focus segments keep counting the tray-only stretch.
     let shape: Vec<_> = rig
         .segments()
         .into_iter()
@@ -1994,7 +1994,74 @@ fn timeline_window_span_follows_window_then_tray_then_window() {
         .collect();
     assert_eq!(
         shape,
-        vec![(Some(weixin.clone()), 30), (None, 5), (Some(weixin), 5)]
+        vec![
+            (Some(weixin.clone()), 15),
+            (None, 10),
+            (Some(weixin.clone()), 5),
+            (None, 5),
+            (Some(weixin), 5),
+        ]
+    );
+}
+
+/// 运行 ⊇ 窗口 ⊇ 专注 (docs/time-naming.md): software the user is looking at has a
+/// window, even when that window is not on the taskbar (a tray app's popup, a
+/// full-screen streaming view). Its focused ticks count as 窗口, not 后台.
+#[test]
+fn a_focused_tray_app_is_credited_window_time_not_background() {
+    let mut rig = Rig::new();
+    let tray = [tray_weixin()];
+    // In front, in front, then the user looks elsewhere while it stays in the tray.
+    rig.tick(after(0), FIVE, &tray, Some(70), true);
+    rig.tick(after(5), FIVE, &tray, Some(70), true);
+    rig.tick(after(10), FIVE, &tray, None, true);
+    let weixin = rig.identity("Weixin.exe");
+    let date = rig.segments()[0].date.clone();
+
+    // (window, background, tray): the two focused ticks are window time.
+    assert_eq!(
+        runtime_split(rig.db.path(), &date, "weixin"),
+        (10, 5, Some(5))
+    );
+    // The window span covers exactly the focused stretch.
+    assert_eq!(
+        span_shape(&rig),
+        vec![span(&weixin, -5, 5, 10, "tracker_started")]
+    );
+    // The promotion is redone every tick: out of focus it is back in the tray.
+    let app_id: i64 = rig
+        .conn()
+        .query_row(
+            "SELECT id FROM apps WHERE lower(process_name) = 'weixin.exe'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("app id");
+    assert_eq!(
+        rig.tracker.runtime_status_by_app_id().get(&app_id),
+        Some(&AppRuntimeStatus::Tray)
+    );
+    // While it is in front, the live status reads 窗口运行.
+    rig.tick(after(15), FIVE, &tray, Some(70), true);
+    assert_eq!(
+        rig.tracker.runtime_status_by_app_id().get(&app_id),
+        Some(&AppRuntimeStatus::Foreground)
+    );
+}
+
+#[test]
+fn a_window_span_runs_on_while_the_app_drops_to_the_tray_in_focus() {
+    let mut rig = Rig::new();
+    let window = [windowed_weixin()];
+    let tray = [tray_weixin()];
+    // Window, then tray while still in focus (a full-screen view), then window.
+    for (k, processes) in [&window[..], &tray, &tray, &window].into_iter().enumerate() {
+        rig.tick(after(5 * k as i64), FIVE, processes, Some(70), true);
+    }
+    let weixin = rig.identity("Weixin.exe");
+    assert_eq!(
+        span_shape(&rig),
+        vec![span(&weixin, -5, 15, 20, "tracker_started")]
     );
 }
 
@@ -2764,6 +2831,13 @@ fn assert_timeline_matches_daily_totals(rig: &Rig) {
             .unwrap(),
     );
     assert_eq!(windows, windows_daily, "window");
+    // 运行 ⊇ 窗口 ⊇ 专注 (v0.5.1): the software in focus always has a window.
+    for (key, seconds) in &focus_daily {
+        assert!(
+            *seconds <= windows_daily.get(key).copied().unwrap_or(0),
+            "focus exceeds window for {key:?}"
+        );
+    }
 
     let days: std::collections::BTreeSet<String> = rig
         .conn()

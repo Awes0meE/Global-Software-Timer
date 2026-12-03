@@ -413,6 +413,16 @@ where
     let foreground_app_id = foreground_source
         .foreground_pid()
         .and_then(|pid| outcome.app_ids_by_pid.get(&pid).copied());
+    if let Some(app_id) = foreground_app_id {
+        // 运行 ⊇ 窗口 ⊇ 专注 (docs/time-naming.md): the user is looking at a window of
+        // this app even when it is not on the taskbar (a tray popup, a full-screen
+        // view), so this tick is window time, not background (v0.5.1).
+        record_runtime_status(
+            &mut next.runtime_status_by_app_id,
+            app_id,
+            AppRuntimeStatus::Foreground,
+        );
+    }
     let background = background_groups(&snapshots);
     for (date, seconds, recorded_at) in credited_days(&now, credited.as_secs() as i64) {
         for group in &background {
