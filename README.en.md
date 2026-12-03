@@ -77,7 +77,7 @@ Upgrading: install the new version over the old one; your records and settings s
 
 ## Code signing policy
 
-The project has applied to the SignPath Foundation for free code signing. See the [code signing policy](./CODE_SIGNING_POLICY.md).
+The installers are not code-signed yet: the SignPath Foundation declined the project's application for free code signing in December 2026 because the project is not yet widely known, and it will apply again later. See the [code signing policy](./CODE_SIGNING_POLICY.md).
 
 ## Feedback
 

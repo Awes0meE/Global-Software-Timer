@@ -2,11 +2,11 @@
 
 ## Status / 现状
 
-Global Software Timer has applied to the [SignPath Foundation](https://signpath.org) for free code signing of its Windows installers. Releases published before the first signed release are not code-signed; you can check them against the `SHA256SUMS.txt` attached to each release.
+The installers are not code-signed yet. Global Software Timer applied to the [SignPath Foundation](https://signpath.org) for free code signing in November 2026; in December 2026 the application was declined because the project is not yet widely known, and it will apply again once it is. Until then you can check each installer against the `SHA256SUMS.txt` attached to its release.
 
-全局软件计时器已向 [SignPath Foundation](https://signpath.org) 申请免费的 Windows 安装包代码签名。第一个签名版本之前发布的安装包都没有代码签名，可以用每个发布页附带的 `SHA256SUMS.txt` 校验。
+安装包目前没有代码签名。全局软件计时器在 2026 年 11 月向 [SignPath Foundation](https://signpath.org) 申请了免费代码签名，12 月因项目知名度还不够未获批准，等项目更有名后会再申请。在此之前，可以用每个发布页附带的 `SHA256SUMS.txt` 校验安装包。
 
-## Signed releases / 签名版本
+## Once signing starts / 开始签名以后
 
 Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
 
@@ -29,9 +29,9 @@ The project is maintained by one person, who holds every role:
 - Committers and reviewers / 提交者与审阅者：[Awes0meE](https://github.com/Awes0meE)
 - Approvers / 签名批准者：[Awes0meE](https://github.com/Awes0meE)
 
-Contributions from anyone else arrive as pull requests and are reviewed before they are merged. The maintainer's GitHub and SignPath accounts use multi-factor authentication.
+Contributions from anyone else arrive as pull requests and are reviewed before they are merged. The maintainer's GitHub account uses multi-factor authentication, and so will the signing account.
 
-其他人的贡献都以拉取请求（PR）提交，审阅后才会合并。维护者的 GitHub 和 SignPath 账号都开启了多因素认证。
+其他人的贡献都以拉取请求（PR）提交，审阅后才会合并。维护者的 GitHub 账号开启了多因素认证，签名账号也会开启。
 
 ## Privacy policy / 隐私政策
 

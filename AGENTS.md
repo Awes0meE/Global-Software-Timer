@@ -255,7 +255,8 @@ v0.1 excludes:
 ## Code Signing
 
 - `CODE_SIGNING_POLICY.md` is the code signing policy SignPath Foundation requires; keep it linked from the README download section.
-- Every `docs/releases/vX.md` ends with a `## 代码签名 / Code signing policy` line linking that file, because the release page is the download page.
+- Every `docs/releases/vX.md` ends with a `## 代码签名 / Code signing policy` line linking that file, because the release page is the download page. Until signing starts it reads `本版本的安装包没有代码签名，详见 [代码签名政策 Code signing policy](../../CODE_SIGNING_POLICY.md)。`
+- The SignPath Foundation declined the application on 2026-12-04 for lack of public visibility (stars, forks, outside articles and discussions); reapply once the project is better known. Paid certificates (Certum and the like) are out for now: the maintainer chose not to pay a yearly fee.
 
 ## Privacy And Security
 
