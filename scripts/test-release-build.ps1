@@ -72,6 +72,26 @@ try {
         try { Get-GstReleaseKind -Branch $case[0] -Version $case[1] | Out-Null } catch { $caught = $_ }
         if (-not $caught) { throw "$($case[0]) + $($case[1]) was accepted" }
     }
+    # Only a release commit is held to the branch rules; any other push builds as its version's kind.
+    foreach ($case in @(
+            @('main', '0.5.0-beta.1', 'docs(readme): retake the timeline screenshots at v0.5.0', 'beta'),
+            @('main', '0.5.0-beta.1', $null, 'beta'),
+            @('main', '0.5.0', "chore(release): publish 0.5.0`n`nbody", 'stable'),
+            @('feat/v0.5.0', '0.5.0-beta.2', 'chore(release): publish 0.5.0-beta.2', 'beta'),
+            @('main', '0.4.11', 'fix: something', 'stable')
+        )) {
+        $kind = Get-GstBuildKind -Branch $case[0] -Version $case[1] -HeadMessage $case[2]
+        if ($kind -ne $case[3]) { throw "Build kind of $($case[0]) + $($case[1]) + '$($case[2])' is $kind" }
+    }
+    foreach ($case in @(
+            @('main', '0.5.0-beta.1', 'chore(release): publish 0.5.0-beta.1'),
+            @('feat/v0.5.0', '0.5.0', 'chore(release): publish 0.5.0'),
+            @('main', '0.5', 'docs: x')
+        )) {
+        $caught = $null
+        try { Get-GstBuildKind -Branch $case[0] -Version $case[1] -HeadMessage $case[2] | Out-Null } catch { $caught = $_ }
+        if (-not $caught) { throw "Build kind accepted $($case -join ' + ')" }
+    }
     'PASS: release branch and version combinations'
 
     # latest-beta.json is overwritten only by a newer version, so it holds the newer of stable and beta.

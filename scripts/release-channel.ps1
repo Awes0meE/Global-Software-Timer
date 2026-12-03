@@ -73,6 +73,21 @@ function Get-GstReleaseKind {
     throw "Invalid release version: $Version (X.Y.Z, or X.Y.0-beta.N with N from 1)"
 }
 
+# What a build validates as: a release commit (its subject starts with 'chore(release): publish ') must pass
+# Get-GstReleaseKind. Any other push only builds to validate, so a version branch merged into main before its
+# own release commit (main still carrying X.Y.0-beta.N for one push) builds as that version's kind instead of
+# failing; the publish job still refuses anything that is not a release commit.
+function Get-GstBuildKind {
+    param(
+        [Parameter(Mandatory = $true)] [string] $Branch,
+        [Parameter(Mandatory = $true)] [string] $Version,
+        [AllowNull()] [AllowEmptyString()] [string] $HeadMessage
+    )
+    $subject = if ($HeadMessage) { ($HeadMessage -split "`r?`n", 2)[0] } else { '' }
+    if ($subject.StartsWith('chore(release): publish ')) { return Get-GstReleaseKind -Branch $Branch -Version $Version }
+    return Get-GstVersionKind $Version
+}
+
 # The updater manifest a release publishes beside its installers.
 function Get-GstManifestName {
     param([Parameter(Mandatory = $true)] [ValidateSet('stable', 'beta')] [string] $Kind)

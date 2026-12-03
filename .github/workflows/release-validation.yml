@@ -23,16 +23,18 @@ jobs:
       manifest: ${{ steps.target.outputs.manifest }}
     steps:
       - uses: actions/checkout@v4
-      # stable from main, beta from feat/vX.Y.0 with the same X.Y.0; anything else stops here.
+      # A release commit: stable from main, beta from feat/vX.Y.0 with the same X.Y.0, anything else stops here.
+      # Any other push only validates the build (Get-GstBuildKind).
       - name: Check the release target
         id: target
         shell: pwsh
         env:
           BRANCH: ${{ github.ref_name }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           . ./scripts/release-channel.ps1
           $version = (Get-Content -Raw package.json | ConvertFrom-Json).version
-          $kind = Get-GstReleaseKind -Branch $env:BRANCH -Version $version
+          $kind = Get-GstBuildKind -Branch $env:BRANCH -Version $version -HeadMessage $env:HEAD_MESSAGE
           "version=$version" >> $env:GITHUB_OUTPUT
           "kind=$kind" >> $env:GITHUB_OUTPUT
           "manifest=$(Get-GstManifestName $kind)" >> $env:GITHUB_OUTPUT
