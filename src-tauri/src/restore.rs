@@ -855,7 +855,7 @@ pub fn apply_restore(
         .ok_or_else(|| String::from(RestoreError::Failed))?;
     promote_staged(&staged, data_dir(&state)?)?;
     RELAUNCH_AFTER_EXIT.store(true, Ordering::SeqCst);
-    app.exit(0);
+    crate::app_state::exit_app(&app, crate::app_state::ExitReason::Restore);
     Ok(())
 }
 

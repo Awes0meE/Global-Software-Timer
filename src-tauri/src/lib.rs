@@ -204,11 +204,26 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("failed to build Global Software Timer")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                app_state::shutdown_tracker(&app.state::<AppState>().tracker);
+        .run(|app, event| match event {
+            // `None`: the last window went away by itself, not through `exit_app`. A
+            // tray app must keep recording then (v0.5.1); the tray rebuilds the window.
+            tauri::RunEvent::ExitRequested { code, api, .. } if app_state::prevents_exit(code) => {
+                api.prevent_exit();
+                app_state::note_window_lost(&app.state::<AppState>().tracker);
+                // Hidden, so a second launch (which looks the window up) and the tray
+                // can show it again.
+                if app_state::claim_window_rebuild() {
+                    if let Err(error) = tray::rebuild_main_window(app) {
+                        eprintln!("could not rebuild the main window: {error}");
+                    }
+                }
+            }
+            tauri::RunEvent::Exit => {
+                let reason = app_state::exit_reason_for(app_state::take_requested_exit());
+                app_state::shutdown_tracker(&app.state::<AppState>().tracker, reason);
                 restore::relaunch_if_requested();
             }
+            _ => {}
         });
 }
 

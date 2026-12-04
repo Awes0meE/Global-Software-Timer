@@ -39,6 +39,7 @@ pub enum RunEventKind {
     SessionRecovered,
     ScanError,
     DatabaseError,
+    WindowLost,
 }
 
 impl RunEventKind {
@@ -52,6 +53,7 @@ impl RunEventKind {
             Self::SessionRecovered => "session_recovered",
             Self::ScanError => "scan_error",
             Self::DatabaseError => "database_error",
+            Self::WindowLost => "window_lost",
         }
     }
 }

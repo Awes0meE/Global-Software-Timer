@@ -181,7 +181,9 @@ pub async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfo>, Stri
         .timeout(CHECK_TIMEOUT)
         // The installer is started and this process exits without the app's
         // exit path: close the open sessions first, as that path does.
-        .on_before_exit(move || app_state::shutdown_tracker(&tracker))
+        .on_before_exit(move || {
+            app_state::shutdown_tracker(&tracker, app_state::ExitReason::Update)
+        })
         .build()
         .map_err(|error| failed(UPDATE_CHECK_FAILED, error))?;
     let update = updater
@@ -261,7 +263,7 @@ pub async fn install_update(
     crate::export::blocking(move || {
         update.install(bytes).map_err(|error| {
             // The tracker may already be shut down for an exit that did not happen.
-            app_state::lock_tracker(&tracker).resume();
+            app_state::resume_tracker(&tracker, "update_failed");
             failed(UPDATE_INSTALL_FAILED, error)
         })
     })

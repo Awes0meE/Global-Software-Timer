@@ -935,6 +935,20 @@ pub(crate) fn apply_main_window_text_size(app: &AppHandle, size: TextSize) {
     }
 }
 
+/// Applies the stored 文字大小 to a main window built after start-up (the tray
+/// rebuilding a window that went away, v0.5.1).
+pub(crate) fn apply_stored_text_size(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    let size = {
+        let tracker = crate::app_state::lock_tracker(&state.tracker);
+        app_settings_from_store(tracker.store()).map(|settings| settings.text_size)
+    };
+    match size {
+        Ok(size) => apply_main_window_text_size(app, size),
+        Err(error) => eprintln!("could not read the text size: {error}"),
+    }
+}
+
 /// Sets the webview zoom and the window's minimum size, growing the window
 /// when it is smaller than the new minimum.
 pub(crate) fn apply_text_size(window: &tauri::WebviewWindow, size: TextSize) {
@@ -978,7 +992,9 @@ pub fn apply_window_close_choice(
     }
 
     match choice {
-        CloseBehavior::Exit => app.exit(0),
+        CloseBehavior::Exit => {
+            crate::app_state::exit_app(&app, crate::app_state::ExitReason::CloseWindow)
+        }
         CloseBehavior::MinimizeToTray => {
             if let Some(window) = app.get_webview_window("main") {
                 window.hide().map_err(|error| error.to_string())?;

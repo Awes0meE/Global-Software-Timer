@@ -166,6 +166,11 @@ impl<S: ProcessSource> Tracker<S> {
         Ok(outcome)
     }
 
+    /// Whether `shutdown` has run and no `resume` followed.
+    pub fn is_stopped(&self) -> bool {
+        self.state.stopped
+    }
+
     /// Close at the last observation, never at an unobserved shutdown timestamp.
     pub fn shutdown(&mut self) -> TrackerResult<()> {
         if self.state.stopped {
