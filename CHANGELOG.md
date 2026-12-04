@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.1 - 2026-12-04
 
 - Fix (tracking): GST no longer stops recording when its window goes away without anyone quitting. Closing to the tray was handled only by the page, and the app ended whenever its only window was really closed, so on 2026-12-04 it stopped for 18 minutes with no crash and no one quitting it. Now only the tray's 退出, closing the window with 关闭窗口时 set to exit, 从备份恢复 and 更新并重启 end GST; if the window disappears any other way, recording goes on and GST builds the window again, hidden, so the tray's 打开仪表盘 or starting GST again shows it (at most once every 10 seconds, so a window that keeps failing cannot spin).
 - GST now writes why it stopped into its local log (`run_events`): a `tracker_stopped` event with the way it left (`tray_quit`, `close_window`, `restore`, `update`, or `other`, such as Windows ending the session), a `window_lost` event when the window went away without an exit, and a `tracker_started` event with `update_failed` when an update's installer could not start and recording went on. Nothing leaves the computer.
