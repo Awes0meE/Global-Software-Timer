@@ -2,7 +2,7 @@
 
 Global Software Timer v0.5.0 is local-first.
 
-## What v0.5.0 records
+## What v0.5.1 records
 
 - Application executable identity
 - User-facing application name
@@ -15,13 +15,14 @@ Global Software Timer v0.5.0 is local-first.
 - Local app preferences, including startup at login, close-window behavior, duration format, theme and, from v0.4.4, accent colour, e-ink palette, week start, start page and reduced motion, and from v0.4.5 text size (`文字大小`, stored as `ui.text_size`) and from v0.4.8 animation speed (`动画速度`, stored as `ui.motion_speed`) and from v0.5.0 whether `检查更新…` includes betas (`接收测试版`, stored as `ui.update_channel`); whether the sidebar is folded into its icons is kept only in the app window's local storage (`gst.sidebar-collapsed`), not in the database
 - Background processes without a window or tray icon: executable name and path, daily running time, CPU time, peak memory and process count, for the `后台` page
 - A timeline of recorded time in consecutive stretches: which software identity had the Windows foreground focus, and whether the computer was active
-- For each software identity, the stretches of time in which it had a taskbar window
+- For each software identity, the stretches of time in which it had a taskbar window, or from v0.5.1 had the focus (a program with only a notification-area icon whose focused window is not on the taskbar counts as windowed while it has the focus)
+- From v0.5.1, in the local `run_events` log: when GST stopped recording and which way it left (the tray's 退出, closing the window with 关闭窗口时 set to exit, 从备份恢复, 更新并重启, or another reason such as Windows ending the session), when its window went away without an exit (GST then keeps recording and builds the window again, hidden), and when it went on recording after an update whose installer could not start. Nothing else is written with these events.
 
 To tell windowed, tray and background apps apart, GST reads window styles and class names, process command lines (checked in memory for helper flags such as `--type=`, never stored), and the executable paths Windows lists under `HKCU\Control Panel\NotifyIconSettings`. It does not read window titles or tray icon tooltips.
 
 From v0.5.0, focus is credited only while the foreground window can be seen. For that one window GST also checks whether it is visible, minimized or cloaked by Windows, and its size; a hidden, minimized, cloaked or at most 1-pixel window counts as no software's focus. These checks happen in memory at each sample and are not stored; the window title is still not read.
 
-## What v0.5.0 does not record
+## What v0.5.1 does not record
 
 - Window titles
 - Document names

@@ -234,6 +234,14 @@ v0.5.0 additionally includes:
 - Betas: versions `X.Y.0-beta.N` are published from `feat/vX.Y.0` as GitHub prereleases that are never Latest, with `latest-beta.json`; `main` holds stable releases only. The fixed `beta-channel` prerelease holds `latest-beta.json`, always the newer of the latest stable and the latest beta release, overwritten only by a newer version (`scripts/release-channel.ps1`, tested by `scripts/test-release-build.ps1`). A beta's MSI is built as `X.Y.0.N` through a temporary config. The stable `X.Y.0` follows only after the latest beta has run for three full days; every new beta restarts the count, whatever it changed. Binding decisions: `docs/superpowers/specs/2026-11-30-beta-channel-design.md` and its 「用户的决定（2026-11-30）」.
 - No schema change (still schema 3), no new plugin, no new kind of network access (only the second fixed manifest address above). Binding decisions: `docs/superpowers/specs/2026-11-29-timeline-ui-redesign-design.md` (look, replay, transition, wording) over `docs/superpowers/specs/2026-11-22-timeline-page-design.md` (data, readings, blanks, hidden software).
 
+v0.5.1 additionally includes:
+
+- Tracking fix: the software in focus is credited 窗口 for that tick (`run_tracker_tick_with_foreground` promotes its app to `AppRuntimeStatus::Foreground`), so a tray-only program whose focused window is not on the taskbar gets `foreground_seconds`, a `timeline_window_spans` span and 窗口运行 instead of background and `tray_seconds`, and 运行 ⊇ 窗口 ⊇ 专注 holds in new records on every page (`docs/time-naming.md`). New records only; earlier days keep what they recorded.
+- GST ends only through `app_state::exit_app` (the tray's 退出, closing the window with 关闭窗口时 set to exit, 从备份恢复) or the updater. `RunEvent::ExitRequested { code: None }` (the last window went away by itself) is prevented and logged as a `window_lost` run event, and the main window is rebuilt hidden from the config (`tray::rebuild_main_window`, at most once per `WINDOW_REBUILD_SPACING`), so the tray and a second launch (`single_instance::show_existing_window`) can show it. Never add another `app.exit` call: go through `exit_app` with an `ExitReason`.
+- Every stop writes one `tracker_stopped` run event with `{"reason": ...}` (`tray_quit`, `close_window`, `restore`, `update`, `other`); `resume_tracker` after an installer that could not start writes `tracker_started` with `update_failed`. Local only; keep `PRIVACY.md` in step with anything else written there.
+- The sidebar's selected-key glide runs on transform alone for keys of one size, and the key gets its face back before its own transition returns (no blink after the glide).
+- No schema change (still schema 3), no new plugin, no new network access.
+
 v0.1 excludes:
 
 - macOS implementation.
