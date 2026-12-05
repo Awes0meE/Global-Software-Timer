@@ -68,6 +68,7 @@ tag of the group:
 | `v0.4.8.sqlite3` | v0.4.8 | v0.4.5, v0.4.6, v0.4.7 | 3 | first/last_recorded_at |
 | `v0.4.9.sqlite3` | v0.4.9 | | 3 | + tray_seconds |
 | `v0.4.11.sqlite3` | v0.4.11 | v0.4.10, v0.5.0-beta.1, v0.5.0, v0.5.1 | 3 | + tray_seconds |
+| `v0.5.2.sqlite3` | v0.5.2 | | 3 | + tray_seconds, + software_identity_aliases |
 | `chain.sqlite3` | every tag above, in order (v0.4.9 start-up only) | | 3 | + tray_seconds |
 
 v0.5.0-beta.1 and v0.5.0 left `src-tauri/src/storage.rs` byte-identical to
