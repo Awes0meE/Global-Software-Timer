@@ -18,7 +18,15 @@ pub trait ActivitySource: Send {
 pub struct WindowsActivitySource;
 
 fn idle_duration_from_ticks(now_ticks: u64, last_input_ticks: u32) -> Duration {
+    /// A last-input stamp up to this far ahead of the tick read is fresh input,
+    /// not 49 days of wrapped idle (as aw-watcher-afk does).
+    const INPUT_AHEAD_TOLERANCE_MS: u32 = 60_000;
+
     let now_ticks = now_ticks as u32;
+    let ahead = last_input_ticks.wrapping_sub(now_ticks);
+    if ahead <= INPUT_AHEAD_TOLERANCE_MS {
+        return Duration::ZERO;
+    }
     Duration::from_millis(u64::from(now_ticks.wrapping_sub(last_input_ticks)))
 }
 
@@ -109,5 +117,14 @@ mod tests {
             idle_duration_from_ticks(now_after_wrap, u32::MAX - 9),
             Duration::from_millis(20)
         );
+    }
+
+    #[test]
+    fn input_stamped_just_after_the_tick_read_is_fresh_input() {
+        // The last-input stamp can land a few milliseconds after the tick count
+        // was read; wrapping would turn that into ~49 days idle and take back a
+        // whole stretch of 活跃 (v0.5.2).
+        assert_eq!(idle_duration_from_ticks(1_000, 1_003), Duration::ZERO);
+        assert_eq!(idle_duration_from_ticks(1_000, 61_000), Duration::ZERO);
     }
 }
