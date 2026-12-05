@@ -1004,6 +1004,17 @@ impl Store {
         new_identity: &SoftwareIdentity,
     ) -> StoreResult<()> {
         let new_key = &new_identity.identity_key;
+        // The days whose figures the merge changes, worked out before re-keying.
+        let touched_dates = {
+            let mut stmt = self.conn.prepare(
+                "SELECT usage_date FROM daily_software_runtime_usage WHERE identity_key = ?1
+                 UNION
+                 SELECT usage_date FROM timeline_window_spans WHERE identity_key = ?1
+                 ORDER BY 1",
+            )?;
+            let rows = stmt.query_map(params![old_key], |row| row.get::<_, String>(0))?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
         // Old per-version identities may overlap when two versions ran at once;
         // per-day totals are capped at one day so a merge never exceeds 24 hours.
         self.conn.execute(
@@ -1076,8 +1087,8 @@ impl Store {
             params![old_key, new_key],
         )?;
         // Re-key timeline rows before the old identity is deleted below, or
-        // their foreign keys abort the merge. Rows keep their own seconds: no
-        // cap, and adjacent or overlapping rows from old versions stay apart.
+        // their foreign keys abort the merge. Focus segments never overlap (one
+        // software has the focus at a time) and keep their own seconds.
         self.conn.execute(
             "UPDATE timeline_segments SET focus_identity_key = ?2 WHERE focus_identity_key = ?1",
             params![old_key, new_key],
@@ -1086,6 +1097,41 @@ impl Store {
             "UPDATE timeline_window_spans SET identity_key = ?2 WHERE identity_key = ?1",
             params![old_key, new_key],
         )?;
+        // Two versions or install folders with windows at the same time were
+        // each credited 窗口: one software counts such a stretch once, and no
+        // day holds more 窗口 or 后台 than the tracker recorded that day.
+        for date in &touched_dates {
+            let counted_twice = self.union_overlapping_window_spans(date, new_key)?;
+            if counted_twice > 0 {
+                self.conn.execute(
+                    "UPDATE daily_software_runtime_usage
+                     SET foreground_seconds = MAX(0, foreground_seconds - ?3)
+                     WHERE usage_date = ?1 AND identity_key = ?2",
+                    params![date, new_key, counted_twice],
+                )?;
+            }
+            self.conn.execute(
+                r#"
+                UPDATE daily_software_runtime_usage AS r
+                SET foreground_seconds = MIN(r.foreground_seconds, d.recorded_seconds),
+                    background_seconds = MIN(
+                        r.background_seconds,
+                        MAX(0, d.recorded_seconds - MIN(r.foreground_seconds, d.recorded_seconds))
+                    ),
+                    tray_seconds = CASE
+                        WHEN r.tray_seconds IS NULL THEN NULL
+                        ELSE MIN(
+                            r.tray_seconds,
+                            r.background_seconds,
+                            MAX(0, d.recorded_seconds - MIN(r.foreground_seconds, d.recorded_seconds))
+                        )
+                    END
+                FROM daily_system_usage AS d
+                WHERE d.usage_date = r.usage_date AND r.usage_date = ?1 AND r.identity_key = ?2
+                "#,
+                params![date, new_key],
+            )?;
+        }
         for table in [
             "daily_software_runtime_usage",
             "daily_software_focus_usage",
@@ -1100,6 +1146,59 @@ impl Store {
             )?;
         }
         Ok(())
+    }
+
+    /// Joins each run of overlapping window spans of one identity on one day
+    /// into one row: earliest start and its reason, latest end, and credit no
+    /// more than the run's wall-clock length in whole seconds. Returns the
+    /// seconds the run had credited twice.
+    fn union_overlapping_window_spans(&self, date: &str, identity_key: &str) -> StoreResult<i64> {
+        let spans = {
+            let mut stmt = self.conn.prepare(
+                "SELECT id, start_utc, end_utc, credited_seconds FROM timeline_window_spans
+                 WHERE usage_date = ?1 AND identity_key = ?2
+                 ORDER BY start_utc, id",
+            )?;
+            let rows = stmt.query_map(params![date, identity_key], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })?;
+            rows.collect::<Result<Vec<_>, _>>()?
+        };
+        let mut counted_twice = 0;
+        let mut first = 0;
+        while first < spans.len() {
+            // Fixed-width UTC timestamps: text order is time order.
+            let mut end = spans[first].2.clone();
+            let mut next = first + 1;
+            while next < spans.len() && spans[next].1 < end {
+                if spans[next].2 > end {
+                    end = spans[next].2.clone();
+                }
+                next += 1;
+            }
+            if next - first > 1 {
+                let run = &spans[first..next];
+                let credited: i64 = run.iter().map(|span| span.3).sum();
+                let wall = non_negative_seconds(parse_utc(&run[0].1)?, parse_utc(&end)?);
+                let kept = credited.min(wall);
+                counted_twice += credited - kept;
+                self.conn.execute(
+                    "UPDATE timeline_window_spans SET end_utc = ?2, credited_seconds = ?3 WHERE id = ?1",
+                    params![run[0].0, end, kept],
+                )?;
+                for span in &run[1..] {
+                    self.conn
+                        .execute("DELETE FROM timeline_window_spans WHERE id = ?1", [span.0])?;
+                }
+            }
+            first = next;
+        }
+        Ok(counted_twice)
     }
 
     fn ensure_daily_software_runtime_usage_columns(&self) -> StoreResult<()> {

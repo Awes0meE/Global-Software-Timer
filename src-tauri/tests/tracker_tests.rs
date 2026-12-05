@@ -3460,6 +3460,37 @@ fn company_reader(pairs: &[(&'static str, &'static str)]) -> CompanyReader {
     })
 }
 
+/// 窗口 ≤ 记录 and 窗口 + 后台 ≤ 记录 for every identity and day: two
+/// install folders that ran at once must not add up past the day.
+fn assert_runtime_within_recorded(rig: &Rig) {
+    let rows: Vec<(String, String, i64, i64, i64)> = rig
+        .conn()
+        .prepare(
+            "SELECT r.usage_date, r.identity_key, r.foreground_seconds, r.background_seconds,
+                    d.recorded_seconds
+             FROM daily_software_runtime_usage r
+             JOIN daily_system_usage d ON d.usage_date = r.usage_date",
+        )
+        .unwrap()
+        .query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert!(!rows.is_empty());
+    for (date, key, window, background, recorded) in rows {
+        assert!(
+            window <= recorded,
+            "{date} {key}: 窗口 {window} > 记录 {recorded}"
+        );
+        assert!(
+            window + background <= recorded,
+            "{date} {key}: 窗口 {window} + 后台 {background} > 记录 {recorded}"
+        );
+    }
+}
+
 fn identity_count(rig: &Rig) -> i64 {
     rig.conn()
         .query_row("SELECT COUNT(*) FROM software_identities", [], |r| r.get(0))
@@ -3487,6 +3518,7 @@ fn startup_fold_of_two_install_folders_keeps_the_timeline_equalities() {
     let old_key = rig.identity_of_path(SW_OLD);
     assert_ne!(old_key, rig.identity_of_path(SW_NEW));
     assert_timeline_matches_daily_totals(&rig);
+    assert_runtime_within_recorded(&rig);
     // The D: identity is the newer one, though its key sorts first.
     rig.conn()
         .execute(
@@ -3503,6 +3535,7 @@ fn startup_fold_of_two_install_folders_keeps_the_timeline_equalities() {
     assert_eq!(identity_count(&rig), 1);
     assert_eq!(rig.identity_of_path(SW_NEW), old_key);
     assert_timeline_matches_daily_totals(&rig);
+    assert_runtime_within_recorded(&rig);
     assert_eq!(std::fs::read_dir(backups.path()).unwrap().count(), 1);
 
     // Tracking goes on into the one identity.
@@ -3511,6 +3544,7 @@ fn startup_fold_of_two_install_folders_keeps_the_timeline_equalities() {
     }
     assert_eq!(identity_count(&rig), 1);
     assert_timeline_matches_daily_totals(&rig);
+    assert_runtime_within_recorded(&rig);
 }
 
 #[test]

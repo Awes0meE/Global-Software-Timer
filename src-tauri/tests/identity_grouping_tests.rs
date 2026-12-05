@@ -447,36 +447,66 @@ fn startup_fold_moves_timeline_focus_keys_to_the_new_identity() {
 }
 
 #[test]
-fn startup_fold_moves_window_spans_and_keeps_overlapping_rows() {
+fn startup_fold_unions_overlapping_window_spans_and_caps_the_day() {
     let (db_file, v1_id, old_v1, old_v2) = legacy_per_version_identities();
     {
         let conn = Connection::open(db_file.path()).expect("raw open");
-        for (key, start, end, seconds) in [
+        // Both versions had a window from 01:05 to 01:10; 01:20 to 01:25 is v2 alone.
+        for (key, start, end, seconds, reason) in [
             (
                 &old_v1,
                 "2026-11-18T01:00:00.000+00:00",
                 "2026-11-18T01:10:00.000+00:00",
                 600,
+                "window_opened",
             ),
             (
                 &old_v2,
                 "2026-11-18T01:05:00.000+00:00",
                 "2026-11-18T01:15:00.000+00:00",
                 600,
+                "tracker_started",
+            ),
+            (
+                &old_v2,
+                "2026-11-18T01:20:00.000+00:00",
+                "2026-11-18T01:25:00.000+00:00",
+                300,
+                "window_opened",
             ),
         ] {
             conn.execute(
                 "INSERT INTO timeline_window_spans
                      (usage_date, identity_key, start_utc, end_utc, credited_seconds, start_reason)
-                 VALUES ('2026-11-18', ?1, ?2, ?3, ?4, 'window_opened')",
-                params![key, start, end, seconds],
+                 VALUES ('2026-11-18', ?1, ?2, ?3, ?4, ?5)",
+                params![key, start, end, seconds, reason],
             )
             .expect("window span");
         }
+        // (window, background, tray) per version; the day recorded 1 500 s.
+        for (key, window, background, tray) in
+            [(&old_v1, 600, 300, Some(300)), (&old_v2, 900, 0, Some(0))]
+        {
+            conn.execute(
+                "INSERT INTO daily_software_runtime_usage
+                     (usage_date, identity_key, foreground_seconds, background_seconds, tray_seconds,
+                      first_recorded_at, last_recorded_at)
+                 VALUES ('2026-11-18', ?1, ?2, ?3, ?4, '2026-11-18T01:00:00+00:00', '2026-11-18T01:25:00+00:00')",
+                params![key, window, background, tray],
+            )
+            .expect("runtime");
+        }
+        conn.execute(
+            "INSERT INTO daily_system_usage (usage_date, recorded_seconds, active_seconds, tracker_uptime_seconds)
+             VALUES ('2026-11-18', 1500, 1500, 1500)",
+            [],
+        )
+        .expect("system day");
     }
 
     let store = Store::open(db_file.path()).expect("reopen");
     store.migrate().expect("migrate folds identities");
+    store.migrate().expect("folding is idempotent");
 
     let new_key = store
         .software_identity_key_for_app(v1_id)
@@ -484,7 +514,7 @@ fn startup_fold_moves_window_spans_and_keeps_overlapping_rows() {
         .expect("key");
     let conn = Connection::open(db_file.path()).expect("raw open");
     let rows = conn
-        .prepare("SELECT identity_key, start_utc, end_utc, credited_seconds FROM timeline_window_spans ORDER BY id")
+        .prepare("SELECT identity_key, start_utc, end_utc, credited_seconds, start_reason FROM timeline_window_spans ORDER BY start_utc")
         .expect("prepare")
         .query_map([], |r| {
             Ok((
@@ -492,6 +522,7 @@ fn startup_fold_moves_window_spans_and_keeps_overlapping_rows() {
                 r.get::<_, String>(1)?,
                 r.get::<_, String>(2)?,
                 r.get::<_, i64>(3)?,
+                r.get::<_, String>(4)?,
             ))
         })
         .expect("query")
@@ -503,15 +534,71 @@ fn startup_fold_moves_window_spans_and_keeps_overlapping_rows() {
             (
                 new_key.clone(),
                 "2026-11-18T01:00:00.000+00:00".to_string(),
-                "2026-11-18T01:10:00.000+00:00".to_string(),
-                600,
+                "2026-11-18T01:15:00.000+00:00".to_string(),
+                900,
+                "window_opened".to_string(),
             ),
             (
-                new_key,
-                "2026-11-18T01:05:00.000+00:00".to_string(),
-                "2026-11-18T01:15:00.000+00:00".to_string(),
-                600,
+                new_key.clone(),
+                "2026-11-18T01:20:00.000+00:00".to_string(),
+                "2026-11-18T01:25:00.000+00:00".to_string(),
+                300,
+                "window_opened".to_string(),
             ),
         ]
     );
+    // 窗口 = Σ spans = 1 200 (the 300 s counted twice is gone); 后台 is capped
+    // at 记录 − 窗口 = 300, and the tray part of it with it.
+    let runtime: (i64, i64, Option<i64>) = conn
+        .query_row(
+            "SELECT foreground_seconds, background_seconds, tray_seconds
+             FROM daily_software_runtime_usage WHERE identity_key = ?1",
+            [&new_key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("runtime");
+    assert_eq!(runtime, (1_200, 300, Some(300)));
+}
+
+#[test]
+fn startup_fold_caps_a_day_at_its_recorded_time() {
+    let (db_file, v1_id, old_v1, old_v2) = legacy_per_version_identities();
+    {
+        let conn = Connection::open(db_file.path()).expect("raw open");
+        // No spans (a day from before v0.3.1): only the cap applies; unknown tray stays unknown.
+        for (key, window, background, tray) in
+            [(&old_v1, 400, 200, None), (&old_v2, 400, 200, Some(100))]
+        {
+            conn.execute(
+                "INSERT INTO daily_software_runtime_usage
+                     (usage_date, identity_key, foreground_seconds, background_seconds, tray_seconds,
+                      first_recorded_at, last_recorded_at)
+                 VALUES ('2026-11-10', ?1, ?2, ?3, ?4, '2026-11-10T01:00:00+00:00', '2026-11-10T02:00:00+00:00')",
+                params![key, window, background, tray],
+            )
+            .expect("runtime");
+        }
+        conn.execute(
+            "INSERT INTO daily_system_usage (usage_date, recorded_seconds, active_seconds, tracker_uptime_seconds)
+             VALUES ('2026-11-10', 700, 700, 700)",
+            [],
+        )
+        .expect("system day");
+    }
+    let store = Store::open(db_file.path()).expect("reopen");
+    store.migrate().expect("migrate folds identities");
+    let new_key = store
+        .software_identity_key_for_app(v1_id)
+        .expect("identity")
+        .expect("key");
+    let runtime: (i64, i64, Option<i64>) = Connection::open(db_file.path())
+        .unwrap()
+        .query_row(
+            "SELECT foreground_seconds, background_seconds, tray_seconds
+             FROM daily_software_runtime_usage WHERE identity_key = ?1",
+            [&new_key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("runtime");
+    assert_eq!(runtime, (700, 0, None));
 }
