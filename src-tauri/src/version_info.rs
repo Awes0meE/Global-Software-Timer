@@ -2,15 +2,42 @@
 //! to tell two programs with the same file name apart; never stored.
 
 /// The trimmed `CompanyName` of the executable at `path`, or `None` when the
-/// path is not on a lettered local drive, the file is missing, or it carries
+/// path is not on a lettered local disk, the file is missing, or it carries
 /// no company.
 pub fn company_name(path: &str) -> Option<String> {
-    if !crate::local_path::is_local_drive_path(path) {
+    let path = path.trim();
+    if !crate::local_path::is_local_drive_path(path) || !is_local_disk(path) {
         return None;
     }
-    read_company_name(path.trim())
+    read_company_name(path)
         .map(|company| company.trim().to_string())
         .filter(|company| !company.is_empty())
+}
+
+/// Whether the drive of a lettered path is a fixed or removable disk. A
+/// mapped network drive (or a CD) is left alone: reading it can block for a
+/// network timeout, and this runs inside a tracker tick.
+#[cfg(windows)]
+fn is_local_disk(path: &str) -> bool {
+    use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+    // From `Win32_System_WindowsProgramming`, not enabled for two constants.
+    const DRIVE_REMOVABLE: u32 = 2;
+    const DRIVE_FIXED: u32 = 3;
+
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    let Some(root) = path.get(..3) else {
+        return false;
+    };
+    let root = root.replace('/', "\\");
+    let root: Vec<u16> = root.encode_utf16().chain(Some(0)).collect();
+    // SAFETY: `root` is a NUL-terminated `X:\` that outlives the call.
+    let kind = unsafe { GetDriveTypeW(root.as_ptr()) };
+    matches!(kind, DRIVE_REMOVABLE | DRIVE_FIXED)
+}
+
+#[cfg(not(windows))]
+fn is_local_disk(_path: &str) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -24,6 +51,15 @@ fn read_company_name(path: &str) -> Option<String> {
         text.encode_utf16().chain(Some(0)).collect()
     }
 
+    /// `count` UTF-16 units from `value`, read one by one whatever its alignment.
+    fn units(value: *const c_void, count: usize) -> Vec<u16> {
+        // SAFETY: the caller passes a pointer into the version block and a
+        // count VerQueryValueW reported for it.
+        (0..count)
+            .map(|index| unsafe { value.cast::<u16>().add(index).read_unaligned() })
+            .collect()
+    }
+
     let file = wide(path);
     let mut handle = 0u32;
     // SAFETY: `file` is NUL-terminated and outlives the call.
@@ -31,8 +67,9 @@ fn read_company_name(path: &str) -> Option<String> {
     if size == 0 {
         return None;
     }
-    let mut data = vec![0u8; size as usize];
-    // SAFETY: `data` holds exactly `size` bytes.
+    // u16 elements keep the block 2-byte aligned, as its UTF-16 text expects.
+    let mut data = vec![0u16; (size as usize).div_ceil(2)];
+    // SAFETY: `data` holds at least `size` bytes.
     let read =
         unsafe { GetFileVersionInfoW(file.as_ptr(), 0, size, data.as_mut_ptr().cast::<c_void>()) };
     if read == 0 {
@@ -56,12 +93,10 @@ fn read_company_name(path: &str) -> Option<String> {
         (found != 0 && !value.is_null() && length > 0).then_some((value.cast_const(), length))
     };
 
-    // Each translation is a (language, code page) pair of u16.
+    // Each translation is a (language, code page) pair of u16; `length` is in bytes.
     let mut translations = Vec::new();
     if let Some((value, length)) = query(r"\VarFileInfo\Translation") {
-        let count = length as usize / 4;
-        // SAFETY: the translation table is `length` bytes of u16 pairs.
-        let pairs = unsafe { std::slice::from_raw_parts(value.cast::<u16>(), count * 2) };
+        let pairs = units(value, length as usize / 4 * 2);
         translations.extend(pairs.chunks_exact(2).map(|pair| (pair[0], pair[1])));
     }
     // Common fallbacks when the table is missing or lists no CompanyName.
@@ -70,8 +105,8 @@ fn read_company_name(path: &str) -> Option<String> {
     for (language, code_page) in translations {
         let sub_block = format!(r"\StringFileInfo\{language:04x}{code_page:04x}\CompanyName");
         if let Some((value, length)) = query(&sub_block) {
-            // SAFETY: a string value is `length` UTF-16 units, the last one NUL.
-            let units = unsafe { std::slice::from_raw_parts(value.cast::<u16>(), length as usize) };
+            // A string value's `length` counts UTF-16 units, the last one NUL.
+            let units = units(value, length as usize);
             let end = units
                 .iter()
                 .position(|unit| *unit == 0)
@@ -105,5 +140,12 @@ mod tests {
         assert_eq!(company_name(r"X:\Missing\nothing-here.exe"), None);
         assert_eq!(company_name(r"\\server\share\tool.exe"), None);
         assert_eq!(company_name(""), None);
+    }
+
+    #[test]
+    fn only_fixed_or_removable_disks_are_read() {
+        let windows = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        assert!(is_local_disk(&format!(r"{windows}\System32\notepad.exe")));
+        assert!(!is_local_disk("C:"));
     }
 }
