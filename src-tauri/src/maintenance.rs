@@ -42,8 +42,9 @@ pub fn backup_before_update(
 }
 
 /// Saves a full copy of the database before a fold moves recorded history.
-/// Only the newest pre-merge copy is kept; the live file is only read, on a
-/// connection of its own, so the copy holds what was last committed.
+/// Every pre-merge copy is kept: each one is the way back from its own fold.
+/// The live file is only read, on a connection of its own, so the copy holds
+/// what was last committed.
 pub fn backup_before_merge(
     db_path: &Path,
     backups_dir: &Path,
@@ -52,7 +53,7 @@ pub fn backup_before_merge(
     let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|error| error.to_string())?;
     let stem = format!("{PRE_MERGE_PREFIX}{}", timestamp(now));
-    save_newest_copy(&conn, backups_dir, PRE_MERGE_PREFIX, &stem)
+    save_copy(&conn, backups_dir, &stem)
 }
 
 /// Removes the `app_heartbeat` rows of the legacy `run_events` log. Versions
@@ -126,12 +127,19 @@ fn save_newest_copy(
     family: &str,
     stem: &str,
 ) -> Result<PathBuf, String> {
+    let backup = save_copy(conn, backups_dir, stem)?;
+    remove_other_copies(backups_dir, family, &backup);
+    Ok(backup)
+}
+
+/// Writes a full copy of the database `conn` is open on to
+/// `backups_dir\<stem>[-N].db` (`VACUUM INTO`), keeping every other copy.
+fn save_copy(conn: &Connection, backups_dir: &Path, stem: &str) -> Result<PathBuf, String> {
     std::fs::create_dir_all(backups_dir)
         .map_err(|error| format!("could not create {}: {error}", backups_dir.display()))?;
     let backup = unused_copy_path(backups_dir, stem);
     conn.execute("VACUUM INTO ?1", [backup.to_string_lossy()])
         .map_err(|error| error.to_string())?;
-    remove_other_copies(backups_dir, family, &backup);
     Ok(backup)
 }
 

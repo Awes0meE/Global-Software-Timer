@@ -513,6 +513,10 @@ fn aliases_never_chain() {
     expected.sort();
     assert_eq!(aliases, expected);
     assert_eq!(fixture.totals(&canonical), (1_200, 120, 600));
+    // Both folds moved history; each copy before them is kept.
+    let backups = fixture.backups();
+    assert_eq!(backups.len(), 2, "{backups:?}");
+    assert!(backups.iter().all(|name| name.starts_with("GST-合并前-")));
 }
 
 #[test]
