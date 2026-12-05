@@ -335,8 +335,8 @@ pub fn read_settings_import(path: &Path) -> Result<Vec<u8>, String> {
 
 /// Matches the file against the current store without writing anything.
 ///
-/// An entry matches a known identity whose `identity_digest` equals its
-/// `identity_key`, else by `process_name` (case-insensitive; the most recently
+/// An entry matches a known identity whose `identity_digest`, or that of an
+/// install folder folded into it, equals its `identity_key`, else by `process_name` (case-insensitive; the most recently
 /// seen identity wins). Unmatched entries
 /// are skipped. An identity already on the opposite list locally, or listed in
 /// both lists of the file, is a conflict and is skipped. Entries already on
@@ -482,10 +482,19 @@ pub fn plan_settings_import(store: &Store, file: &SettingsFile) -> Result<Import
     );
 
     let identities = store.software_identity_names()?;
-    let by_digest: HashMap<String, &str> = identities
+    let mut by_digest: HashMap<String, &str> = identities
         .iter()
         .map(|(key, _, _)| (identity_digest(key), key.as_str()))
         .collect();
+    // A file from before an install folder was folded (v0.5.2) carries the
+    // folder's own key: it lands on the identity the folder joined.
+    for (alias_key, canonical_key) in store.software_identity_aliases()? {
+        if let Some((key, _, _)) = identities.iter().find(|(key, _, _)| *key == canonical_key) {
+            by_digest
+                .entry(identity_digest(&alias_key))
+                .or_insert(key.as_str());
+        }
+    }
     // Identities come newest first, so the first one per process name wins.
     let mut by_process: HashMap<String, &str> = HashMap::new();
     for (key, _, process_name) in &identities {
@@ -1589,6 +1598,38 @@ mod tests {
         let plan = plan_settings_import(&store, &file).unwrap();
 
         assert_eq!(plan.focused_keys, vec![new]);
+    }
+
+    #[test]
+    fn an_alias_digest_lands_on_the_canonical_identity() {
+        let (_db, mut store) = migrated_store();
+        store.set_company_reader(Box::new(|_: &str| None));
+        let first = r"X:\Old\Tool\Tool.exe";
+        let second = r"Y:\New\Tool\Tool.exe";
+        let canonical_app = store.upsert_app("Tool.exe", first, "Tool").unwrap();
+        let canonical = store
+            .software_identity_key_for_app(canonical_app.id)
+            .unwrap()
+            .unwrap();
+        // The second folder joins the first identity; its own key is an alias.
+        let app = store.upsert_app("Tool.exe", second, "Tool").unwrap();
+        assert_eq!(
+            store.software_identity_key_for_app(app.id).unwrap(),
+            Some(canonical.clone())
+        );
+        let alias = format!(
+            "app:{}",
+            crate::storage::software_family_key(&crate::storage::normalize_identity_key(
+                second, "Tool.exe"
+            ))
+        );
+        assert_ne!(alias, canonical);
+
+        // As exported by a machine where the second folder was its own identity.
+        let file = file_with(vec![entry(&alias, "elsewhere.exe")], vec![]);
+        let plan = plan_settings_import(&store, &file).unwrap();
+        assert_eq!(plan.focused_keys, vec![canonical]);
+        assert_eq!(plan.unmatched, 0);
     }
 
     #[test]
