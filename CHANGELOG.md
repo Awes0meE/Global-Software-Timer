@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.2 - 2026-12-05
 
 - Fix (tracking): 活跃 now ends at the last keyboard or mouse input when you walk away. GST waits five minutes without input before it calls you away, and until now those five minutes were all counted as 活跃; now, once it sees you are away, the time since your last input is counted as 挂机 instead, in the day's 活跃, each software's 活跃 and the timeline alike. Pauses shorter than five minutes still count as 活跃. New records only: earlier days keep what they recorded.
 - Fix (tracking): a locked session (Win+L, or Windows locking itself) is no longer 活跃. Until now the first five minutes on the lock screen counted as 活跃. 运行 and 窗口 keep counting while locked, as before. GST reads only whether the session is locked.
