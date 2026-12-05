@@ -47,7 +47,28 @@ struct TrackingState {
     /// Which timeline rows the next tick may extend; never persisted, so a
     /// restart always opens new rows.
     timeline: TimelineCursor,
+    /// The active chunks credited in the last threshold + `MAX_TICK_CREDIT`,
+    /// oldest first, so a departure can take them back (v0.5.2). Emptied by
+    /// every away tick and every break; never persisted.
+    active_journal: Vec<ActiveChunk>,
     stopped: bool,
+}
+
+/// One dated chunk credited as active, and where it was written.
+#[derive(Debug, Clone)]
+struct ActiveChunk {
+    date: NaiveDate,
+    start: DateTime<Utc>,
+    seconds: i64,
+    /// The app credited `daily_app_usage.active_seconds`, if any.
+    app_id: Option<i64>,
+    segment_id: i64,
+}
+
+impl ActiveChunk {
+    fn end(&self) -> DateTime<Utc> {
+        self.start + chrono::Duration::seconds(self.seconds)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -413,8 +434,17 @@ where
     if let Some(reason) = break_reason {
         // A break credits nothing, so no chunk below can carry it.
         next.timeline.note_break(reason);
+        // Nothing from before a break is taken back (v0.5.2).
+        next.active_journal.clear();
     }
-    let is_active = activity_source.is_active(active_threshold);
+    // One reading for both the verdict and the departure's cutoff.
+    let idle = activity_source.idle_duration();
+    let is_active = idle <= active_threshold;
+    if !is_active {
+        // The user left at the last input: the active time since then is 挂机 (v0.5.2).
+        take_back_active_since(store, &mut next, now_utc, idle)?;
+        next.active_journal.clear();
+    }
     let foreground_app_id = foreground_source
         .foreground_pid()
         .and_then(|pid| outcome.app_ids_by_pid.get(&pid).copied());
@@ -458,7 +488,7 @@ where
             }
             None => None,
         };
-        record_timeline_chunk(
+        let segment_id = record_timeline_chunk(
             store,
             &mut next.timeline,
             date,
@@ -468,7 +498,24 @@ where
             is_active,
             &windowed_keys,
         )?;
+        if is_active {
+            next.active_journal.push(ActiveChunk {
+                date,
+                start: recorded_at,
+                seconds,
+                app_id: foreground_app_id,
+                segment_id,
+            });
+        }
     }
+    // A departure is seen at most a threshold plus one tick after the last input.
+    let journal_horizon = active_threshold + MAX_TICK_CREDIT;
+    next.active_journal.retain(|chunk| {
+        now_utc
+            .signed_duration_since(chunk.end())
+            .to_std()
+            .map_or(true, |age| age < journal_horizon)
+    });
     next.last_tick_at = Some(now_utc);
     next.credit_remainder = credit_remainder;
     next.background_live = background;
@@ -477,9 +524,67 @@ where
     Ok(())
 }
 
+/// Spec §A (v0.5.2): re-credits the journaled active seconds after the last input
+/// (`now − idle`) as inactive, in the daily counters and on the timeline, and
+/// points the segment cursor at the last segment turned inactive so this tick's
+/// chunk extends it. Only journaled seconds are taken back, so the cutoff never
+/// goes before the oldest journaled chunk.
+fn take_back_active_since(
+    store: &Store,
+    state: &mut TrackingState,
+    now: DateTime<Utc>,
+    idle: Duration,
+) -> StoreResult<()> {
+    let Some(oldest) = state.active_journal.first() else {
+        return Ok(());
+    };
+    let cutoff = chrono::Duration::from_std(idle)
+        .ok()
+        .and_then(|idle| now.checked_sub_signed(idle))
+        .map_or(oldest.start, |cutoff| cutoff.max(oldest.start));
+    // (segment id, seconds taken back), oldest first.
+    let mut by_segment: Vec<(i64, i64)> = Vec::new();
+    for chunk in &state.active_journal {
+        let after_cutoff_ms = chunk.end().signed_duration_since(cutoff).num_milliseconds();
+        if after_cutoff_ms <= 0 {
+            continue;
+        }
+        // Whole seconds, rounded so that 活跃 never exceeds the time up to the input.
+        let seconds = chunk.seconds.min((after_cutoff_ms + 999) / 1000);
+        store.take_back_daily_system_active(chunk.date, seconds)?;
+        if let Some(app_id) = chunk.app_id {
+            store.take_back_daily_app_active(chunk.date, app_id, seconds)?;
+        }
+        match by_segment.last_mut() {
+            Some((segment_id, total)) if *segment_id == chunk.segment_id => *total += seconds,
+            _ => by_segment.push((chunk.segment_id, seconds)),
+        }
+    }
+    let mut last_inactive = None;
+    for (segment_id, seconds) in by_segment {
+        last_inactive = Some(store.take_back_timeline_segment(segment_id, cutoff, seconds)?);
+    }
+    // The last journaled chunk is the one the cursor holds, so its segment was
+    // the last one changed.
+    if let (
+        Some(inactive_id),
+        SegmentCursor::Open {
+            segment_id,
+            is_active,
+            ..
+        },
+    ) = (last_inactive, &mut state.timeline.segment)
+    {
+        *segment_id = inactive_id;
+        *is_active = false;
+    }
+    Ok(())
+}
+
 /// Writes one dated chunk of credited seconds to the timeline: extends the open
 /// segment when nothing changed, otherwise opens a new one with the reason; and
 /// extends or opens a window span for each identity in `windowed_keys`.
+/// Returns the id of the segment that holds the chunk.
 #[allow(clippy::too_many_arguments)]
 fn record_timeline_chunk(
     store: &Store,
@@ -490,7 +595,7 @@ fn record_timeline_chunk(
     focus_key: Option<&str>,
     is_active: bool,
     windowed_keys: &[String],
-) -> StoreResult<()> {
+) -> StoreResult<i64> {
     let chunk_end = chunk_start + chrono::Duration::seconds(seconds);
     // Taken before the segment cursor moves: window spans break with the
     // segments, but focus and activity changes do not split them.
@@ -561,7 +666,7 @@ fn record_timeline_chunk(
         focus_identity_key: focus_key.map(str::to_string),
         is_active,
     };
-    Ok(())
+    Ok(segment_id)
 }
 
 fn credited_days<Tz: TimeZone>(

@@ -381,6 +381,45 @@ impl Store {
         Ok(())
     }
 
+    /// Re-credits the last `seconds` of an active segment as inactive from
+    /// `cutoff` on (v0.5.2, a departure): when they are all of its seconds the
+    /// whole segment turns inactive; otherwise it ends at `cutoff` and a new
+    /// inactive segment (same date and focus, `activity_changed`) holds the
+    /// rest. Returns the id of the inactive part.
+    pub fn take_back_timeline_segment(
+        &self,
+        id: i64,
+        cutoff: DateTime<Utc>,
+        seconds: i64,
+    ) -> StoreResult<i64> {
+        let (usage_date, end_utc, credited, focus): (String, String, i64, Option<String>) =
+            self.conn.query_row(
+                "SELECT usage_date, end_utc, credited_seconds, focus_identity_key
+                 FROM timeline_segments WHERE id = ?1",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )?;
+        if seconds >= credited {
+            self.conn.execute(
+                "UPDATE timeline_segments SET is_active = 0 WHERE id = ?1",
+                [id],
+            )?;
+            return Ok(id);
+        }
+        let cutoff = timeline_timestamp(cutoff);
+        self.conn.execute(
+            "UPDATE timeline_segments SET end_utc = ?2, credited_seconds = ?3 WHERE id = ?1",
+            params![id, cutoff, credited - seconds],
+        )?;
+        self.conn.execute(
+            "INSERT INTO timeline_segments
+                 (usage_date, start_utc, end_utc, credited_seconds, focus_identity_key, is_active, start_reason)
+             VALUES (?1, ?2, ?3, ?4, ?5, 0, 'activity_changed')",
+            params![usage_date, cutoff, end_utc, seconds, focus],
+        )?;
+        Ok(self.conn.last_insert_rowid())
+    }
+
     /// Opens a window span for one software identity and returns its row id.
     pub fn insert_timeline_window_span(
         &self,
@@ -2067,6 +2106,31 @@ impl Store {
         }
 
         Ok(orders)
+    }
+
+    /// Takes `seconds` of 活跃 back from a day (v0.5.2, a departure), never below zero.
+    pub fn take_back_daily_system_active(&self, date: NaiveDate, seconds: i64) -> StoreResult<()> {
+        self.conn.execute(
+            "UPDATE daily_system_usage SET active_seconds = MAX(active_seconds - ?2, 0)
+             WHERE usage_date = ?1",
+            params![date.to_string(), seconds.max(0)],
+        )?;
+        Ok(())
+    }
+
+    /// Takes `seconds` of 活跃 back from an app's day (v0.5.2, a departure), never below zero.
+    pub fn take_back_daily_app_active(
+        &self,
+        date: NaiveDate,
+        app_id: i64,
+        seconds: i64,
+    ) -> StoreResult<()> {
+        self.conn.execute(
+            "UPDATE daily_app_usage SET active_seconds = MAX(active_seconds - ?3, 0)
+             WHERE usage_date = ?1 AND app_id = ?2",
+            params![date.to_string(), app_id, seconds.max(0)],
+        )?;
+        Ok(())
     }
 
     pub fn increment_daily_system_usage(

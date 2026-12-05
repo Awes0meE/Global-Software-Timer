@@ -1486,6 +1486,8 @@ struct Rig {
     db: NamedTempFile,
     processes: SharedProcessSource,
     tracker: Tracker<SharedProcessSource>,
+    /// The active threshold handed to every tick; 300 s as in the app.
+    threshold: Duration,
 }
 
 impl Rig {
@@ -1497,6 +1499,7 @@ impl Rig {
             db,
             processes,
             tracker,
+            threshold: Duration::from_secs(300),
         }
     }
 
@@ -1522,20 +1525,58 @@ impl Rig {
         focus_pid: Option<u32>,
         active: bool,
     ) -> TrackerResult<()> {
-        *self.processes.0.lock().unwrap() = processes.to_vec();
         let idle_duration = if active {
             Duration::ZERO
         } else {
             Duration::from_secs(600)
         };
+        self.try_tick_with(
+            now,
+            tick,
+            processes,
+            focus_pid,
+            &FakeActivitySource { idle_duration },
+        )
+    }
+
+    fn try_tick_with<Tz: TimeZone, A: ActivitySource>(
+        &mut self,
+        now: DateTime<Tz>,
+        tick: Duration,
+        processes: &[ProcessSnapshot],
+        focus_pid: Option<u32>,
+        activity: &A,
+    ) -> TrackerResult<()> {
+        *self.processes.0.lock().unwrap() = processes.to_vec();
         run_tracker_tick_with_foreground(
             &mut self.tracker,
-            &FakeActivitySource { idle_duration },
+            activity,
             &FakeForegroundWindowSource { pid: focus_pid },
             now,
             tick,
-            Duration::from_secs(300),
+            self.threshold,
         )
+    }
+
+    /// A tick whose last keyboard or mouse input was `idle` ago.
+    fn tick_idle<Tz: TimeZone>(
+        &mut self,
+        now: DateTime<Tz>,
+        tick: Duration,
+        processes: &[ProcessSnapshot],
+        focus_pid: Option<u32>,
+        idle: Duration,
+    ) {
+        self.try_tick_with(
+            now,
+            tick,
+            processes,
+            focus_pid,
+            &FakeActivitySource {
+                idle_duration: idle,
+            },
+        )
+        .expect("tick");
     }
 
     fn tick<Tz: TimeZone>(
@@ -1643,7 +1684,9 @@ fn timeline_consecutive_ticks_extend_one_segment() {
 fn timeline_focus_change_opens_a_focus_changed_segment() {
     let mut rig = Rig::new();
     let processes = [code_process(), edge_process(100, false, true)];
-    for (k, (pid, active)) in [(42, true), (42, true), (100, true), (42, false)]
+    // The away tick takes back the active ticks before it (v0.5.2), so the
+    // focus change that also flips activity is the return to Code.
+    for (k, (pid, active)) in [(42, true), (42, true), (100, false), (42, true)]
         .into_iter()
         .enumerate()
     {
@@ -1662,9 +1705,9 @@ fn timeline_focus_change_opens_a_focus_changed_segment() {
     assert_eq!(
         shape,
         vec![
-            (Some(code.clone()), true, 10),
-            (Some(edge), true, 5),
-            (Some(code), false, 5),
+            (Some(code.clone()), false, 10),
+            (Some(edge), false, 5),
+            (Some(code), true, 5),
         ]
     );
 }
@@ -1682,15 +1725,17 @@ fn timeline_activity_change_opens_an_activity_changed_segment() {
         );
     }
     let segments = rig.segments();
-    assert_eq!(
-        reasons(&segments),
-        ["tracker_started", "activity_changed", "activity_changed"]
-    );
+    // The away tick (last input 600 s ago) takes back the active tick before
+    // it (v0.5.2), so the first segment turns inactive and is extended.
+    assert_eq!(reasons(&segments), ["tracker_started", "activity_changed"]);
     let code = rig.identity("Code.exe");
     assert!(segments.iter().all(|s| s.focus.as_ref() == Some(&code)));
     assert_eq!(
-        segments.iter().map(|s| s.active).collect::<Vec<_>>(),
-        [true, false, true]
+        segments
+            .iter()
+            .map(|s| (s.active, s.seconds))
+            .collect::<Vec<_>>(),
+        [(false, 10), (true, 5)]
     );
 }
 
@@ -2651,9 +2696,12 @@ fn run_seeded_sequence<Tz: TimeZone>(
 ) -> Rig {
     let mut rng = XorShift(seed);
     let mut rig = Rig::new();
+    // Short enough that active stretches outlast it between breaks.
+    rig.threshold = Duration::from_secs(20);
     let mut now = start;
     let mut focus = Some(42);
     let mut active = true;
+    let mut last_input = start;
     let mut paint_windowed = true;
     let mut code_running = true;
     let focus_choices = [
@@ -2734,7 +2782,16 @@ fn run_seeded_sequence<Tz: TimeZone>(
         if code_running {
             processes.push(code_process());
         }
-        rig.tick(now.with_timezone(tz), tick, &processes, focus, active);
+        // An away tick reads a last input 20.7 s before the last active tick, so a
+        // departure (v0.5.2) cuts a segment inside a chunk, and may reach back
+        // across a midnight or to a break.
+        let idle = if active {
+            last_input = now;
+            Duration::ZERO
+        } else {
+            idle_since(now, last_input) + Duration::from_millis(20_700)
+        };
+        rig.tick_idle(now.with_timezone(tz), tick, &processes, focus, idle);
     }
     rig
 }
@@ -2861,6 +2918,15 @@ fn assert_timeline_matches_daily_totals(rig: &Rig) {
 
 /// Guards against a generator that degenerates into routine ticks.
 fn assert_every_reason_occurs(rig: &Rig) {
+    // Ticks fall on whole or half seconds; only a departure's cutoff (v0.5.2) does not.
+    assert!(
+        rig.segments().iter().any(|s| !s.active
+            && s.reason == "activity_changed"
+            && !parse_ms(&s.start)
+                .timestamp_subsec_millis()
+                .is_multiple_of(500)),
+        "no departure cut a segment"
+    );
     let segment_reasons: std::collections::BTreeSet<String> =
         rig.segments().into_iter().map(|s| s.reason).collect();
     for reason in [
@@ -2946,6 +3012,7 @@ fn timeline_seeded_sequence_matches_daily_totals() {
         &midnights.map(around),
     );
     assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
     assert_every_reason_occurs(&rig);
     assert_day_changed_at(&rig, "2026-06-06", midnights[0]);
     assert_day_changed_at(&rig, "2026-06-07", midnights[1]);
@@ -2969,6 +3036,7 @@ fn timeline_seeded_sequence_matches_daily_totals_across_dst() {
         &[around(start_of_day), around(fall_back), around(end_of_day)],
     );
     assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
     assert_every_reason_occurs(&rig);
     assert_day_changed_at(&rig, "2026-10-25", start_of_day);
     assert_day_changed_at(&rig, "2026-10-26", end_of_day);
@@ -2980,4 +3048,269 @@ fn timeline_seeded_sequence_matches_daily_totals_across_dst() {
             && fall_back < parse_ms(&s.end)),
         "no segment runs through the clock change"
     );
+}
+
+// v0.5.2 spec §A: 活跃 ends at the last input, not when the threshold runs out.
+
+fn after_ms(milliseconds: i64) -> DateTime<Utc> {
+    t0() + chrono::Duration::milliseconds(milliseconds)
+}
+
+/// The idle reading at `now` when the last input was at `last_input`.
+fn idle_since(now: DateTime<Utc>, last_input: DateTime<Utc>) -> Duration {
+    (now - last_input).to_std().unwrap_or_default()
+}
+
+fn system_active(rig: &Rig, date: &str) -> i64 {
+    rig.conn()
+        .query_row(
+            "SELECT active_seconds FROM daily_system_usage WHERE usage_date = ?1",
+            [date],
+            |r| r.get(0),
+        )
+        .expect("daily row")
+}
+
+fn app_active(rig: &Rig, date: &str, process_name: &str) -> i64 {
+    rig.conn()
+        .query_row(
+            "SELECT COALESCE(SUM(d.active_seconds), 0) FROM daily_app_usage d
+             JOIN apps a ON a.id = d.app_id
+             WHERE d.usage_date = ?1 AND lower(a.process_name) = lower(?2)",
+            [date, process_name],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+/// (start, end, seconds, active, reason) of every segment, by start: a
+/// segment cut by a departure keeps its id and the tail gets a newer one.
+fn segment_shape(rig: &Rig) -> Vec<(String, String, i64, bool, String)> {
+    let mut shape: Vec<_> = rig
+        .segments()
+        .into_iter()
+        .map(|s| (s.start, s.end, s.seconds, s.active, s.reason))
+        .collect();
+    shape.sort();
+    shape
+}
+
+fn shaped(
+    start: DateTime<Utc>,
+    end: DateTime<Utc>,
+    seconds: i64,
+    active: bool,
+    reason: &str,
+) -> (String, String, i64, bool, String) {
+    (ms(start), ms(end), seconds, active, reason.to_string())
+}
+
+/// Per day and identity, the active focus segments against `daily_app_usage.active_seconds`.
+fn assert_app_active_matches_timeline(rig: &Rig) {
+    let timeline = sums_by(
+        rig.segments()
+            .into_iter()
+            .filter(|s| s.active)
+            .filter_map(|s| Some(((s.date, s.focus?), s.seconds))),
+    );
+    let daily = sums_by(
+        rig.conn()
+            .prepare(
+                "SELECT d.usage_date, m.identity_key, d.active_seconds FROM daily_app_usage d
+                 JOIN software_identity_members m ON m.app_id = d.app_id",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok(((r.get::<_, String>(0)?, r.get::<_, String>(1)?), r.get(2)?))
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap(),
+    );
+    assert_eq!(timeline, daily, "app active");
+}
+
+#[test]
+fn a_departure_credits_active_time_only_up_to_the_last_input() {
+    let mut rig = Rig::new();
+    // The last input is at 102.5 s; the tick at 405 s is the first past the 300 s threshold.
+    let last_input = after_ms(102_500);
+    for t in (5..=420).step_by(5) {
+        let now = after(t);
+        let idle = idle_since(now, last_input);
+        rig.tick_idle(now, FIVE, &[code_process()], Some(42), idle);
+    }
+    assert_eq!(rig.recorded_seconds("2026-06-05"), 420);
+    // Whole seconds: the chunk holding the last input gives back its 2.5 s as 3.
+    assert_eq!(system_active(&rig, "2026-06-05"), 102);
+    assert_eq!(app_active(&rig, "2026-06-05", "Code.exe"), 102);
+    assert_eq!(
+        segment_shape(&rig),
+        vec![
+            shaped(after(0), last_input, 102, true, "tracker_started"),
+            shaped(last_input, after(420), 318, false, "activity_changed"),
+        ]
+    );
+    assert!(rig
+        .segments()
+        .iter()
+        .all(|s| s.focus.as_deref() == Some(rig.identity("Code.exe").as_str())));
+    assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
+}
+
+#[test]
+fn a_pause_shorter_than_the_threshold_stays_active() {
+    let mut rig = Rig::new();
+    // Input at 0 s, a 297 s pause (idle reaches 295 s at a tick), input at 297 s,
+    // then away: only the time after the second input is taken back.
+    let second_input = after(297);
+    for t in (5..=610).step_by(5) {
+        let now = after(t);
+        let idle = if now < second_input {
+            idle_since(now, after(0))
+        } else {
+            idle_since(now, second_input)
+        };
+        rig.tick_idle(now, FIVE, &[code_process()], Some(42), idle);
+    }
+    assert_eq!(rig.recorded_seconds("2026-06-05"), 610);
+    assert_eq!(system_active(&rig, "2026-06-05"), 297);
+    assert_eq!(app_active(&rig, "2026-06-05", "Code.exe"), 297);
+    assert_eq!(
+        segment_shape(&rig),
+        vec![
+            shaped(after(0), second_input, 297, true, "tracker_started"),
+            shaped(second_input, after(610), 313, false, "activity_changed"),
+        ]
+    );
+    assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
+}
+
+#[test]
+fn a_departure_across_midnight_takes_back_from_both_days() {
+    let mut rig = Rig::new();
+    let base = Utc.with_ymd_and_hms(2026, 6, 5, 23, 55, 2).unwrap();
+    let at = |t: i64| base + chrono::Duration::seconds(t);
+    let last_input = Utc.with_ymd_and_hms(2026, 6, 5, 23, 58, 0).unwrap();
+    let midnight = Utc.with_ymd_and_hms(2026, 6, 6, 0, 0, 0).unwrap();
+    // The tick at 00:00:02 is split 3 s + 2 s; the first away tick is at 00:03:02.
+    for t in (5..=485).step_by(5) {
+        let idle = idle_since(at(t), last_input);
+        rig.tick_idle(at(t), FIVE, &[code_process()], Some(42), idle);
+    }
+    assert_eq!(rig.recorded_seconds("2026-06-05"), 298);
+    assert_eq!(rig.recorded_seconds("2026-06-06"), 187);
+    assert_eq!(system_active(&rig, "2026-06-05"), 178);
+    assert_eq!(system_active(&rig, "2026-06-06"), 0);
+    assert_eq!(app_active(&rig, "2026-06-05", "Code.exe"), 178);
+    assert_eq!(app_active(&rig, "2026-06-06", "Code.exe"), 0);
+    let mut dates: Vec<_> = rig
+        .segments()
+        .into_iter()
+        .map(|s| (s.start, s.date))
+        .collect();
+    dates.sort();
+    assert_eq!(
+        dates.into_iter().map(|(_, date)| date).collect::<Vec<_>>(),
+        ["2026-06-05", "2026-06-05", "2026-06-06"]
+    );
+    assert_eq!(
+        segment_shape(&rig),
+        vec![
+            shaped(at(0), last_input, 178, true, "tracker_started"),
+            shaped(last_input, midnight, 120, false, "activity_changed"),
+            shaped(midnight, at(485), 187, false, "day_changed"),
+        ]
+    );
+    assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
+}
+
+#[test]
+fn a_scan_break_inside_the_journal_window_takes_nothing_back() {
+    let last_input = after(50);
+    let idle_at = |t: i64| idle_since(after(t), last_input);
+
+    // Asleep from 100 s to 410 s, waking up away: the sleep cleared the journal.
+    let mut rig = Rig::new();
+    for t in (5..=100).step_by(5) {
+        rig.tick_idle(after(t), FIVE, &[code_process()], Some(42), idle_at(t));
+    }
+    rig.tick_idle(
+        after(410),
+        Duration::from_secs(310),
+        &[code_process()],
+        Some(42),
+        idle_at(410),
+    );
+    for t in [415, 420] {
+        rig.tick_idle(after(t), FIVE, &[code_process()], Some(42), idle_at(t));
+    }
+    assert_eq!(system_active(&rig, "2026-06-05"), 100);
+    assert_eq!(app_active(&rig, "2026-06-05", "Code.exe"), 100);
+    assert_eq!(
+        segment_shape(&rig),
+        vec![
+            shaped(after(0), after(100), 100, true, "tracker_started"),
+            shaped(after(410), after(420), 10, false, "scan_gap"),
+        ]
+    );
+    assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
+
+    // A 20 s gap, then active ticks until the threshold runs out at 355 s: the
+    // last input is before the gap, so only the ticks after it are taken back.
+    let mut rig = Rig::new();
+    for t in (5..=100).step_by(5) {
+        rig.tick_idle(after(t), FIVE, &[code_process()], Some(42), idle_at(t));
+    }
+    for t in (120..=355).step_by(5) {
+        rig.tick_idle(after(t), FIVE, &[code_process()], Some(42), idle_at(t));
+    }
+    assert_eq!(system_active(&rig, "2026-06-05"), 100);
+    assert_eq!(app_active(&rig, "2026-06-05", "Code.exe"), 100);
+    assert_eq!(
+        segment_shape(&rig),
+        vec![
+            shaped(after(0), after(100), 100, true, "tracker_started"),
+            shaped(after(120), after(355), 235, false, "scan_gap"),
+        ]
+    );
+    assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
+}
+
+#[test]
+fn a_failed_departure_rolls_back_the_whole_tick_and_retries() {
+    let mut rig = Rig::new();
+    let last_input = after(100);
+    let idle_at = |t: i64| idle_since(after(t), last_input);
+    for t in (5..=400).step_by(5) {
+        rig.tick_idle(after(t), FIVE, &[code_process()], Some(42), idle_at(t));
+    }
+    let before = (tick_writes(&rig), system_active(&rig, "2026-06-05"));
+    // The cutoff falls inside the only segment, so the departure inserts its
+    // tail after taking back the daily counters.
+    add_failing_trigger(&rig, "fail_take_back", "BEFORE INSERT ON timeline_segments");
+    assert_injected_failure(rig.try_tick_with(
+        after(405),
+        FIVE,
+        &[code_process()],
+        Some(42),
+        &FakeActivitySource {
+            idle_duration: idle_at(405),
+        },
+    ));
+    assert_eq!(
+        (tick_writes(&rig), system_active(&rig, "2026-06-05")),
+        before
+    );
+    drop_trigger(&rig, "fail_take_back");
+    rig.tick_idle(after(406), FIVE, &[code_process()], Some(42), idle_at(406));
+    assert_eq!(system_active(&rig, "2026-06-05"), 100);
+    assert_eq!(app_active(&rig, "2026-06-05", "Code.exe"), 100);
+    assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
 }
