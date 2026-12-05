@@ -108,11 +108,37 @@ impl Fixture {
                 .unwrap();
             app_ids.push(app.id);
         }
-        Self {
+        let fixture = Self {
             db,
             backups: TempDir::new().expect("backups dir"),
             app_ids,
-        }
+        };
+        fixture.forget_kept_apart();
+        fixture
+    }
+
+    /// Drops the kept-apart marks tracking wrote: GST before v0.5.2 had none.
+    fn forget_kept_apart(&self) {
+        self.conn()
+            .execute(
+                "DELETE FROM software_identity_aliases WHERE alias_key = canonical_key",
+                [],
+            )
+            .unwrap();
+    }
+
+    /// Keys of the identities marked as kept apart by a company conflict.
+    fn kept_apart(&self) -> Vec<String> {
+        self.conn()
+            .prepare(
+                "SELECT alias_key FROM software_identity_aliases
+                 WHERE alias_key = canonical_key ORDER BY alias_key",
+            )
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
     }
 
     fn open(&self, reader: CompanyReader) -> Store {
@@ -427,6 +453,7 @@ fn no_backup_when_nothing_with_history_folds() {
     }
     assert_eq!(fixture.identity_keys().len(), 2);
     drop(store);
+    fixture.forget_kept_apart();
     fixture.start(companies(&[]));
     assert_eq!(fixture.identity_keys().len(), 1);
     assert!(fixture.backups().is_empty());
@@ -451,16 +478,28 @@ fn a_new_install_folder_joins_the_existing_identity_before_its_first_credit() {
 
 #[test]
 fn aliases_never_chain() {
-    // E: and D: were folded long ago; C: is older still and joins them later.
+    // E: and D: were folded at a start; C: is older still and joins them later.
     let older = r"C:\SW\SLDWORKS.exe";
-    let fixture = Fixture::installs(&[older, SW_E, SW_D]);
-    fixture.start(companies(&[
-        (older, "Old Corp"),
-        (SW_E, SW_COMPANY),
-        (SW_D, SW_COMPANY),
-    ]));
+    let fixture = Fixture::installs(&[SW_E, SW_D]);
+    fixture.start(companies(&[(SW_E, SW_COMPANY), (SW_D, SW_COMPANY)]));
+    assert_eq!(fixture.identity_keys().len(), 1);
+    // C: arrives as an identity of its own from before v0.5.2, the oldest one.
+    let store = fixture.open(all_apart(&[older, SW_E, SW_D]));
+    let app = store
+        .upsert_app("SLDWORKS.exe", older, "SolidWorks")
+        .unwrap();
+    assert_eq!(key_of(&store, app.id), computed_key(older));
+    drop(store);
+    fixture.forget_kept_apart();
+    fixture
+        .conn()
+        .execute(
+            "UPDATE software_identities SET created_at = '2025-12-31 08:00:00' WHERE identity_key = ?1",
+            [computed_key(older)],
+        )
+        .unwrap();
     assert_eq!(fixture.identity_keys().len(), 2);
-    // C:'s file is gone now, so nothing conflicts any more.
+    // C:'s file is missing, so nothing conflicts.
     fixture.start(companies(&[(SW_E, SW_COMPANY), (SW_D, SW_COMPANY)]));
     let store = fixture.open(companies(&[]));
     let canonical = computed_key(older);
@@ -473,7 +512,7 @@ fn aliases_never_chain() {
     ];
     expected.sort();
     assert_eq!(aliases, expected);
-    assert_eq!(fixture.totals(&canonical), (1_800, 180, 900));
+    assert_eq!(fixture.totals(&canonical), (1_200, 120, 600));
 }
 
 #[test]
@@ -524,4 +563,72 @@ fn a_schema_3_database_without_the_alias_table_gets_it() {
         )
         .unwrap();
     assert!(has_table);
+}
+
+const TTB_COMPANY_A: &str = "TranslucentTB Open Source Developers";
+
+#[test]
+fn software_kept_apart_by_company_stays_apart_when_one_file_goes_missing() {
+    let fixture = Fixture::installs(&[TTB_A, TTB_B]);
+    fixture.start(companies(&[(TTB_A, TTB_COMPANY_A), (TTB_B, "tpxxn")]));
+    assert_eq!(fixture.identity_keys().len(), 2);
+    let mut both = vec![computed_key(TTB_A), computed_key(TTB_B)];
+    both.sort();
+    assert_eq!(fixture.kept_apart(), both);
+    let marked = fixture.snapshot();
+
+    // The second copy is uninstalled: its company can no longer be read.
+    for _ in 0..2 {
+        fixture.start(companies(&[(TTB_A, TTB_COMPANY_A)]));
+        assert_eq!(fixture.snapshot(), marked);
+    }
+    fixture.start(companies(&[]));
+    assert_eq!(fixture.snapshot(), marked);
+    assert!(fixture.backups().is_empty());
+
+    // The marks are no folds: each app keeps its own identity, nothing exports an alias.
+    let store = fixture.open(companies(&[(TTB_A, TTB_COMPANY_A)]));
+    assert_eq!(key_of(&store, fixture.app_ids[0]), computed_key(TTB_A));
+    assert_eq!(key_of(&store, fixture.app_ids[1]), computed_key(TTB_B));
+    assert!(store.software_identity_aliases().unwrap().is_empty());
+
+    // A third folder whose company equals one side still joins that side.
+    let third = r"E:\Portable\TranslucentTB\TranslucentTB.exe";
+    let store = fixture.open(companies(&[
+        (TTB_A, TTB_COMPANY_A),
+        (third, " translucenttb open source developers"),
+    ]));
+    let app = store
+        .upsert_app("TranslucentTB.exe", third, "TranslucentTB")
+        .unwrap();
+    assert_eq!(key_of(&store, app.id), computed_key(TTB_A));
+    // One whose company cannot be read joins neither marked side.
+    let fourth = r"F:\Other\TranslucentTB\TranslucentTB.exe";
+    let app = store
+        .upsert_app("TranslucentTB.exe", fourth, "TranslucentTB")
+        .unwrap();
+    assert_eq!(key_of(&store, app.id), computed_key(fourth));
+}
+
+#[test]
+fn a_conflict_seen_while_tracking_is_remembered_too() {
+    let fixture = Fixture::installs(&[]);
+    let store = fixture.open(companies(&[(TTB_A, TTB_COMPANY_A), (TTB_B, "tpxxn")]));
+    store.migrate().unwrap();
+    for path in [TTB_A, TTB_B] {
+        store
+            .upsert_app("TranslucentTB.exe", path, "TranslucentTB")
+            .unwrap();
+    }
+    drop(store);
+    let mut both = vec![computed_key(TTB_A), computed_key(TTB_B)];
+    both.sort();
+    assert_eq!(fixture.kept_apart(), both);
+
+    fixture.start(companies(&[(TTB_B, "tpxxn")]));
+    assert_eq!(fixture.identity_keys(), both);
+
+    // Both companies read and equal again: a marked identity may fold.
+    fixture.start(companies(&[(TTB_A, "tpxxn"), (TTB_B, "TPXXN")]));
+    assert_eq!(fixture.identity_keys().len(), 1);
 }

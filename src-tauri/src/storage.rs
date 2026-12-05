@@ -98,6 +98,17 @@ struct FoldCandidate {
     path: String,
     /// `None` for an identity not written yet, which is the newest.
     created_at: Option<String>,
+    /// Once kept apart by a company conflict: folds again only with an
+    /// identity whose company is read and equal to its own.
+    kept_apart: bool,
+}
+
+/// What the same-software rule made of one file name's identities.
+struct SoftwareGroups {
+    /// Groups of one software, oldest first; groups of one left out.
+    groups: Vec<Vec<FoldCandidate>>,
+    /// Identities on a side of a company conflict, to be remembered.
+    kept_apart: Vec<String>,
 }
 
 /// A nested-safe transaction boundary that rolls back unless explicitly committed.
@@ -729,11 +740,14 @@ impl Store {
         Ok(())
     }
 
-    /// `alias_key -> canonical_key` of every folded install folder.
+    /// `alias_key -> canonical_key` of every folded install folder. A row
+    /// pointing at itself only marks an identity kept apart by a company
+    /// conflict and is no alias.
     fn identity_aliases(&self) -> StoreResult<HashMap<String, String>> {
-        let mut stmt = self
-            .conn
-            .prepare("SELECT alias_key, canonical_key FROM software_identity_aliases")?;
+        let mut stmt = self.conn.prepare(
+            "SELECT alias_key, canonical_key FROM software_identity_aliases
+             WHERE alias_key <> canonical_key",
+        )?;
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect::<Result<HashMap<_, _>, _>>()
             .map_err(StoreError::from)
@@ -775,6 +789,7 @@ impl Store {
         let mut file_names = by_file_name.keys().cloned().collect::<Vec<_>>();
         file_names.sort();
         let mut decided = Vec::new();
+        let mut kept_apart = Vec::new();
         for file_name in file_names {
             let bucket = by_file_name.remove(&file_name).unwrap_or_default();
             if bucket.len() < 2 {
@@ -784,7 +799,9 @@ impl Store {
             if bucket.len() < 2 {
                 continue;
             }
-            for group in same_software_groups(bucket, &self.companies) {
+            let decision = same_software_groups(bucket, &self.companies);
+            kept_apart.extend(decision.kept_apart);
+            for group in decision.groups {
                 let canonical = &group[0].key;
                 decided.extend(
                     group[1..]
@@ -792,6 +809,10 @@ impl Store {
                         .map(|member| (member.key.clone(), canonical.clone())),
                 );
             }
+        }
+        // Remembered whether or not the folds below happen this time.
+        for key in kept_apart {
+            self.mark_kept_apart(&key)?;
         }
         if decided.is_empty() {
             return Ok(());
@@ -831,6 +852,7 @@ impl Store {
             key: parts.identity_key.clone(),
             path: parts.representative_executable_path.clone(),
             created_at: None,
+            kept_apart: false,
         };
         let Some(file_name) = foldable_file_name(&new) else {
             return Ok(None);
@@ -847,7 +869,12 @@ impl Store {
             return Ok(None);
         }
         bucket.push(new);
-        let Some(group) = same_software_groups(bucket, &self.companies)
+        let decision = same_software_groups(bucket, &self.companies);
+        for key in &decision.kept_apart {
+            self.mark_kept_apart(key)?;
+        }
+        let Some(group) = decision
+            .groups
             .into_iter()
             .find(|group| group.iter().any(|member| member.created_at.is_none()))
         else {
@@ -862,10 +889,14 @@ impl Store {
     /// Every `app:` identity that is not an alias, by key.
     fn fold_candidates(&self) -> StoreResult<Vec<FoldCandidate>> {
         let mut stmt = self.conn.prepare(
-            "SELECT identity_key, representative_executable_path, created_at
+            "SELECT identity_key, representative_executable_path, created_at,
+                    EXISTS (SELECT 1 FROM software_identity_aliases
+                            WHERE alias_key = identity_key AND canonical_key = identity_key)
              FROM software_identities
              WHERE identity_key LIKE 'app:%'
-               AND identity_key NOT IN (SELECT alias_key FROM software_identity_aliases)
+               AND identity_key NOT IN (
+                   SELECT alias_key FROM software_identity_aliases WHERE alias_key <> canonical_key
+               )
              ORDER BY identity_key",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -873,6 +904,7 @@ impl Store {
                 key: row.get(0)?,
                 path: row.get(1)?,
                 created_at: Some(row.get(2)?),
+                kept_apart: row.get(3)?,
             })
         })?;
         rows.collect::<Result<Vec<_>, _>>()
@@ -908,14 +940,26 @@ impl Store {
 
     /// Points `alias_key` at `canonical_key`, and every alias that pointed at
     /// `alias_key` too, so no chain forms.
+    /// A kept-apart mark of `alias_key` gives way to the alias.
     fn write_identity_alias(&self, alias_key: &str, canonical_key: &str) -> StoreResult<()> {
         self.conn.execute(
-            "INSERT OR IGNORE INTO software_identity_aliases (alias_key, canonical_key) VALUES (?1, ?2)",
+            "INSERT INTO software_identity_aliases (alias_key, canonical_key) VALUES (?1, ?2)
+             ON CONFLICT(alias_key) DO UPDATE SET canonical_key = excluded.canonical_key",
             params![alias_key, canonical_key],
         )?;
         self.conn.execute(
             "UPDATE software_identity_aliases SET canonical_key = ?2 WHERE canonical_key = ?1",
             params![alias_key, canonical_key],
+        )?;
+        Ok(())
+    }
+
+    /// Remembers that `identity_key` was kept apart by a company conflict: a
+    /// row pointing at itself, which resolution treats as no alias.
+    fn mark_kept_apart(&self, identity_key: &str) -> StoreResult<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO software_identity_aliases (alias_key, canonical_key) VALUES (?1, ?1)",
+            params![identity_key],
         )?;
         Ok(())
     }
@@ -3267,12 +3311,15 @@ fn foldable_file_name(candidate: &FoldCandidate) -> Option<String> {
 /// written yet is newest). Two known companies that differ (trimmed,
 /// ignoring case) keep identities apart; a missing file or empty company
 /// conflicts with nothing. With two or more distinct known companies the
-/// identities group by company and those of unknown company stay alone.
-/// Groups of one are left out.
+/// identities group by company, those of unknown company stay alone, and the
+/// known ones are reported as kept apart. An identity kept apart before folds
+/// only with identities of its own known company: alone when its company
+/// cannot be read, and no identity of unknown company joins its group (those
+/// may still form a group of their own). Groups of one are left out.
 fn same_software_groups(
     candidates: Vec<FoldCandidate>,
     company_of: &CompanyReader,
-) -> Vec<Vec<FoldCandidate>> {
+) -> SoftwareGroups {
     let mut known: Vec<(String, Vec<FoldCandidate>)> = Vec::new();
     let mut unknown = Vec::new();
     for candidate in candidates {
@@ -3284,15 +3331,28 @@ fn same_software_groups(
                 Some((_, members)) => members.push(candidate),
                 None => known.push((company, vec![candidate])),
             },
+            // A kept-apart identity whose company cannot be read stays alone.
+            None if candidate.kept_apart => {}
             None => unknown.push(candidate),
         }
     }
+    let mut kept_apart = Vec::new();
     let mut groups = if known.len() <= 1 {
-        let mut group = known.pop().map(|(_, members)| members).unwrap_or_default();
-        group.extend(unknown);
-        vec![group]
+        let group = known.pop().map(|(_, members)| members).unwrap_or_default();
+        if group.iter().any(|member| member.kept_apart) {
+            vec![group, unknown]
+        } else {
+            let mut group = group;
+            group.extend(unknown);
+            vec![group]
+        }
     } else {
-        known.into_iter().map(|(_, members)| members).collect()
+        let groups = known
+            .into_iter()
+            .map(|(_, members)| members)
+            .collect::<Vec<_>>();
+        kept_apart.extend(groups.iter().flatten().map(|member| member.key.clone()));
+        groups
     };
     groups.retain(|group| group.len() >= 2);
     for group in &mut groups {
@@ -3304,7 +3364,7 @@ fn same_software_groups(
             ))
         });
     }
-    groups
+    SoftwareGroups { groups, kept_apart }
 }
 
 fn display_name_for_app(app: &AppIdentity) -> String {
