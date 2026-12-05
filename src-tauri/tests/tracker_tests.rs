@@ -3314,3 +3314,94 @@ fn a_failed_departure_rolls_back_the_whole_tick_and_retries() {
     assert_timeline_matches_daily_totals(&rig);
     assert_app_active_matches_timeline(&rig);
 }
+
+// v0.5.2 spec §B: a locked session is never active.
+
+struct LockableActivity {
+    idle: Duration,
+    locked: bool,
+}
+
+impl ActivitySource for LockableActivity {
+    fn idle_duration(&self) -> Duration {
+        self.idle
+    }
+
+    fn is_locked(&self) -> bool {
+        self.locked
+    }
+}
+
+fn foreground_seconds(rig: &Rig, date: &str, process_name: &str) -> i64 {
+    rig.conn()
+        .query_row(
+            "SELECT foreground_seconds FROM daily_software_runtime_usage
+             WHERE usage_date = ?1 AND identity_key = ?2",
+            [date, rig.identity(process_name).as_str()],
+            |r| r.get(0),
+        )
+        .unwrap()
+}
+
+#[test]
+fn locked_ticks_are_inactive() {
+    let mut rig = Rig::new();
+    // Input just now, but the session is locked: 运行, 窗口 and 专注 go on, 活跃 does not.
+    for t in (5..=30).step_by(5) {
+        rig.try_tick_with(
+            after(t),
+            FIVE,
+            &[code_process()],
+            Some(42),
+            &LockableActivity {
+                idle: Duration::ZERO,
+                locked: true,
+            },
+        )
+        .expect("tick");
+    }
+    assert_eq!(rig.recorded_seconds("2026-06-05"), 30);
+    assert_eq!(system_active(&rig, "2026-06-05"), 0);
+    assert_eq!(app_active(&rig, "2026-06-05", "Code.exe"), 0);
+    assert_eq!(foreground_seconds(&rig, "2026-06-05", "Code.exe"), 30);
+    assert_eq!(
+        segment_shape(&rig),
+        vec![shaped(after(0), after(30), 30, false, "tracker_started")]
+    );
+    assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
+}
+
+#[test]
+fn locking_after_activity_takes_back_from_the_last_input() {
+    let mut rig = Rig::new();
+    // The last input (Win+L) is at 60 s; the lock is seen from the tick at 105 s,
+    // long before the idle threshold would run out.
+    let last_input = after(60);
+    for t in (5..=120).step_by(5) {
+        rig.try_tick_with(
+            after(t),
+            FIVE,
+            &[code_process()],
+            Some(42),
+            &LockableActivity {
+                idle: idle_since(after(t), last_input),
+                locked: t >= 105,
+            },
+        )
+        .expect("tick");
+    }
+    assert_eq!(rig.recorded_seconds("2026-06-05"), 120);
+    assert_eq!(system_active(&rig, "2026-06-05"), 60);
+    assert_eq!(app_active(&rig, "2026-06-05", "Code.exe"), 60);
+    assert_eq!(foreground_seconds(&rig, "2026-06-05", "Code.exe"), 120);
+    assert_eq!(
+        segment_shape(&rig),
+        vec![
+            shaped(after(0), last_input, 60, true, "tracker_started"),
+            shaped(last_input, after(120), 60, false, "activity_changed"),
+        ]
+    );
+    assert_timeline_matches_daily_totals(&rig);
+    assert_app_active_matches_timeline(&rig);
+}

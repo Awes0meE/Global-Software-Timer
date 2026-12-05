@@ -437,9 +437,10 @@ where
         // Nothing from before a break is taken back (v0.5.2).
         next.active_journal.clear();
     }
-    // One reading for both the verdict and the departure's cutoff.
+    // One reading for both the verdict and the departure's cutoff. Locking the
+    // session is a departure too (v0.5.2).
     let idle = activity_source.idle_duration();
-    let is_active = idle <= active_threshold;
+    let is_active = !activity_source.is_locked() && idle <= active_threshold;
     if !is_active {
         // The user left at the last input: the active time since then is 挂机 (v0.5.2).
         take_back_active_since(store, &mut next, now_utc, idle)?;
