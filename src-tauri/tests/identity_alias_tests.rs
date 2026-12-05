@@ -530,16 +530,21 @@ fn a_user_rename_on_any_member_names_the_folded_identity() {
             [fixture.app_ids[0]],
         )
         .unwrap();
-    fixture.start(companies(&[]));
-    let name: String = fixture
-        .conn()
-        .query_row(
-            "SELECT display_name FROM software_identities WHERE identity_key = ?1",
-            [computed_key(SW_E)],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(name, "我的 SW");
+    for _ in 0..2 {
+        fixture.start(companies(&[]));
+        let (name, path): (String, String) = fixture
+            .conn()
+            .query_row(
+                "SELECT display_name, representative_executable_path FROM software_identities
+                 WHERE identity_key = ?1",
+                [computed_key(SW_E)],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        // The rename gives the name only; the path still follows the ranking.
+        assert_eq!(name, "我的 SW");
+        assert_eq!(path, SW_D);
+    }
 }
 
 #[test]

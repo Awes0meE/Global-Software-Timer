@@ -1427,16 +1427,26 @@ impl Store {
             }
         }
         if let Some(existing) = existing {
-            // A user rename on any member names the identity (v0.5.2 folds).
-            let other_renamed =
-                self.identity_has_other_renamed_member(&parts.identity_key, app.id)?;
-            let keep_existing = match (app.is_user_renamed, other_renamed) {
-                (true, false) => false,
-                (false, true) => true,
-                _ => !prefer_identity_member(&existing, &parts),
+            let prefer_candidate = prefer_identity_member(&existing, &parts);
+            // A user rename on any member gives the identity its name (v0.5.2
+            // folds); the process and path still come from the preferred member.
+            // Only a name that differs can be decided by a rename, so the
+            // member lookup is skipped on the usual tick.
+            let name_from_candidate = if parts.display_name == existing.display_name {
+                true
+            } else {
+                let other_renamed =
+                    self.identity_has_other_renamed_member(&parts.identity_key, app.id)?;
+                match (app.is_user_renamed, other_renamed) {
+                    (true, false) => true,
+                    (false, true) => false,
+                    _ => prefer_candidate,
+                }
             };
-            if keep_existing {
+            if !name_from_candidate {
                 parts.display_name = existing.display_name;
+            }
+            if !prefer_candidate {
                 parts.process_name = existing.process_name;
                 parts.representative_executable_path = existing.representative_executable_path;
             }
