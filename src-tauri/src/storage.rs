@@ -744,10 +744,14 @@ impl Store {
     /// pointing at itself only marks an identity kept apart by a company
     /// conflict and is no alias.
     fn identity_aliases(&self) -> StoreResult<HashMap<String, String>> {
-        let mut stmt = self.conn.prepare(
+        let mut stmt = match self.conn.prepare(
             "SELECT alias_key, canonical_key FROM software_identity_aliases
              WHERE alias_key <> canonical_key",
-        )?;
+        ) {
+            Ok(stmt) => stmt,
+            Err(error) if is_missing_alias_table(&error) => return Ok(HashMap::new()),
+            Err(error) => return Err(error.into()),
+        };
         let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
         rows.collect::<Result<HashMap<_, _>, _>>()
             .map_err(StoreError::from)
@@ -762,14 +766,19 @@ impl Store {
 
     /// The identity an app's computed key stands for.
     fn resolved_identity_key(&self, computed: String) -> StoreResult<String> {
-        let canonical = self
+        let canonical = match self
             .conn
             .query_row(
                 "SELECT canonical_key FROM software_identity_aliases WHERE alias_key = ?1",
                 params![computed],
                 |row| row.get::<_, String>(0),
             )
-            .optional()?;
+            .optional()
+        {
+            Ok(canonical) => canonical,
+            Err(error) if is_missing_alias_table(&error) => None,
+            Err(error) => return Err(error.into()),
+        };
         Ok(canonical.unwrap_or(computed))
     }
 
@@ -3389,6 +3398,16 @@ fn tracked_app_names(
         display_name_for_app(app),
         resolve_identity_alias(aliases, software_identity_parts_for_app(app).identity_key),
     ))
+}
+
+/// A store opened read-only on a copy from before v0.5.2 has no alias table
+/// (only `migrate` adds it); such a copy has no folds.
+fn is_missing_alias_table(error: &rusqlite::Error) -> bool {
+    matches!(
+        error,
+        rusqlite::Error::SqliteFailure(_, Some(message))
+            if message.contains("no such table: software_identity_aliases")
+    )
 }
 
 /// The identity a computed key stands for: its canonical key when another

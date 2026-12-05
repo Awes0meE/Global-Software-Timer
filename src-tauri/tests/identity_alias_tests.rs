@@ -641,3 +641,26 @@ fn a_conflict_seen_while_tracking_is_remembered_too() {
     fixture.start(companies(&[(TTB_A, "tpxxn"), (TTB_B, "TPXXN")]));
     assert_eq!(fixture.identity_keys().len(), 1);
 }
+
+#[test]
+fn a_read_only_store_without_the_alias_table_reads_as_no_aliases() {
+    let fixture = Fixture::installs(&[SW_E, SW_D]);
+    fixture
+        .conn()
+        .execute_batch("DROP TABLE software_identity_aliases;")
+        .unwrap();
+    // A copy from before v0.5.2 opened only for reading: nothing migrates it.
+    let store = Store::open_read_only(fixture.db.path()).expect("read-only");
+    assert_eq!(key_of(&store, fixture.app_ids[1]), computed_key(SW_D));
+    assert!(store.software_identity_aliases().unwrap().is_empty());
+    let day = NaiveDate::parse_from_str(DAY, "%Y-%m-%d").unwrap();
+    let start = Utc.with_ymd_and_hms(2026, 12, 1, 0, 0, 0).unwrap();
+    let end = Utc.with_ymd_and_hms(2026, 12, 1, 12, 0, 0).unwrap();
+    let rows = store
+        .software_page_rows(start, end, day, &HashMap::new())
+        .expect("software rows");
+    assert_eq!(rows.discovered.len(), 2);
+    store
+        .app_usage_summary_for_date(start, end, day)
+        .expect("overview");
+}
