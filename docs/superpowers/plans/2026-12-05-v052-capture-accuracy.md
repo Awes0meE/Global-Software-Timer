@@ -28,7 +28,7 @@ Every task: TDD (a failing test first, reproduced), `cargo fmt`, `cargo clippy -
 
 ## Task 4. Upgrade sample, docs, checks
 
-- `src-tauri/tests/fixtures/upgrade`: a v0.5.1 sample per its README.
+- `src-tauri/tests/fixtures/upgrade`: v0.5.1 is covered by the v0.4.11 sample (identical `storage.rs`, README updated); at release, add the v0.5.2 sample per its README.
 - Docs: `docs/time-naming.md` (活跃 ends at the last input; locked is never 活跃), `CHANGELOG.md` Unreleased, `docs/CURRENT_STATE.md`, `PRIVACY.md` if the version-resource read needs a line, `memory.md`.
 - `scripts/check.ps1` green (run through `powershell.exe -File` with an OS-level redirect).
 

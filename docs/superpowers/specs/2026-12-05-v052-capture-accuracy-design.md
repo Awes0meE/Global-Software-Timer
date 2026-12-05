@@ -89,7 +89,7 @@ An app's identity becomes `alias(computed key)` or the computed key. Aliases are
 - A: a scripted tracker run (fake activity source) — active, then idle past the threshold — credits 活跃 only up to the last input; the four equalities hold on the result; a pause shorter than the threshold stays active; a day boundary inside the taken-back stretch takes back from both dates; a break inside the journal window takes nothing back.
 - B: a fake lock source — locked ticks are inactive; locking after activity takes back from the last input; unknown lock state counts as unlocked.
 - C: the rule on the machine's real cases (as fixtures with fake companies), generic names, company conflict, missing files; startup folds history into the oldest identity and the four equalities still hold; an import file with an alias digest lands on the canonical identity; running the fold twice changes nothing.
-- Upgrade matrix: `storage.rs` changes, so add a v0.5.1 sample to `src-tauri/tests/fixtures/upgrade`.
+- Upgrade matrix: v0.5.1's `storage.rs` is identical to v0.4.11's, so the v0.4.11 sample already stands for it. v0.5.2 changes `storage.rs`, so the release adds a v0.5.2 sample with `scripts/upgrade-matrix/make-sample.ps1 -Tag v0.5.2 -Chain`.
 - After installing: on a read-only copy of the user's database, the four equalities for the days after the upgrade, the folded identities, and the backup.
 
 ## E. Review findings kept for later
