@@ -242,6 +242,13 @@ v0.5.1 additionally includes:
 - The sidebar's selected-key glide runs on transform alone for keys of one size, and the key gets its face back before its own transition returns (no blink after the glide).
 - No schema change (still schema 3), no new plugin, no new network access.
 
+v0.5.2 additionally includes:
+
+- 活跃 ends at the last input: on the first away tick after an active one, `take_back_active_since` (`tracker.rs`) re-credits the journaled active chunks after `now − idle` as inactive in `daily_system_usage`, `daily_app_usage` and `timeline_segments` (whole segments flip, the one holding the cutoff is cut), inside the tick's savepoint. The journal is in memory only and is cleared by breaks and away ticks. New records only.
+- A locked session is never active (`ActivitySource::is_locked`, `WTSQuerySessionInformationW` / `WTSSessionInfoEx`, only the lock flag is read). 运行 and 窗口 keep counting while locked.
+- One software installed in several folders is one identity: `software_identity_aliases` (created by `migrate()` on every start, schema stays 3) maps an `app:` key to its canonical key. Rule: same executable file name, not a generic stem (`GENERIC_EXECUTABLE_STEMS`), version-resource `CompanyName`s that do not conflict (read only from fixed or removable drives, never stored). Self rows mark identities kept apart by a company conflict. Every identity key derived from an app must go through alias resolution. `migrate_at_startup` folds history with `merge_software_identity` (overlapping window spans unioned, each day capped at its recorded seconds) after a `backups\GST-合并前-*.db` copy, and every such copy is kept. Binding: `docs/superpowers/specs/2026-12-05-v052-capture-accuracy-design.md`.
+- No new plugin, no new network access.
+
 v0.1 excludes:
 
 - macOS implementation.

@@ -2,7 +2,7 @@
 
 Global Software Timer v0.5.0 is local-first.
 
-## What v0.5.1 records
+## What v0.5.2 records
 
 - Application executable identity
 - User-facing application name
@@ -24,7 +24,7 @@ From v0.5.0, focus is credited only while the foreground window can be seen. For
 
 From v0.5.2, GST also asks Windows at each sample whether the session is locked, so a locked screen does not count as active time. Of the session information Windows returns it reads only the lock flag; the user, domain and station names in the same answer are ignored. To fold one software installed in several folders into one entry, GST reads the company name from the version information of program files that share a file name with another tracked program. The company name is compared in memory and is not stored. A database copy, `backups\GST-合并前-*.db`, stays on this computer when such a fold first happens.
 
-## What v0.5.1 does not record
+## What v0.5.2 does not record
 
 - Window titles
 - Document names
