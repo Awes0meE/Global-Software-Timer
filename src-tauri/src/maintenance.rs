@@ -11,6 +11,9 @@ pub const PRE_CLEANUP_PREFIX: &str = "GST-清理前-";
 /// Copies made before an update are
 /// `backups\GST-更新前-<version>-YYYY-MM-DD-HHMMSS[-N].db`.
 pub const PRE_UPDATE_PREFIX: &str = "GST-更新前-";
+/// Copies made before install folders of one software are folded into one
+/// identity (v0.5.2) are `backups\GST-合并前-YYYY-MM-DD-HHMMSS[-N].db`.
+pub const PRE_MERGE_PREFIX: &str = "GST-合并前-";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PruneReport {
@@ -36,6 +39,20 @@ pub fn backup_before_update(
         .collect::<String>();
     let stem = format!("{PRE_UPDATE_PREFIX}{version}-{}", timestamp(now));
     save_newest_copy(&conn, backups_dir, PRE_UPDATE_PREFIX, &stem)
+}
+
+/// Saves a full copy of the database before a fold moves recorded history.
+/// Only the newest pre-merge copy is kept; the live file is only read, on a
+/// connection of its own, so the copy holds what was last committed.
+pub fn backup_before_merge(
+    db_path: &Path,
+    backups_dir: &Path,
+    now: NaiveDateTime,
+) -> Result<PathBuf, String> {
+    let conn = Connection::open_with_flags(db_path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| error.to_string())?;
+    let stem = format!("{PRE_MERGE_PREFIX}{}", timestamp(now));
+    save_newest_copy(&conn, backups_dir, PRE_MERGE_PREFIX, &stem)
 }
 
 /// Removes the `app_heartbeat` rows of the legacy `run_events` log. Versions

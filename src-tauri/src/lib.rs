@@ -20,6 +20,7 @@ pub mod tracker;
 pub mod tray;
 pub mod tray_icons;
 pub mod update;
+pub mod version_info;
 #[cfg(windows)]
 pub mod window_icon;
 pub mod window_info;

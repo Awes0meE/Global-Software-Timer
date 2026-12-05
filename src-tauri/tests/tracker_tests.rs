@@ -8,7 +8,7 @@ use global_software_timer_lib::commands::local_date_bounds_in;
 use global_software_timer_lib::domain::AppRuntimeStatus;
 use global_software_timer_lib::foreground::ForegroundWindowSource;
 use global_software_timer_lib::process_source::{ProcessSnapshot, ProcessSource};
-use global_software_timer_lib::storage::Store;
+use global_software_timer_lib::storage::{CompanyReader, Store};
 use global_software_timer_lib::tracker::{
     run_tracker_tick, run_tracker_tick_with_foreground, Tracker, TrackerResult,
 };
@@ -1515,6 +1515,37 @@ impl Rig {
     /// A new tracker on the same database, as after the app restarts.
     fn restart(&mut self) {
         self.tracker = Self::open_tracker(&self.db, &self.processes);
+    }
+
+    /// A new tracker whose store reads companies with `reader`; `backups`
+    /// set runs the app's startup migration (which folds install folders).
+    fn reopen_with(&mut self, reader: CompanyReader, backups: Option<&std::path::Path>) {
+        let mut store = Store::open(self.db.path()).expect("open");
+        store.set_company_reader(reader);
+        match backups {
+            Some(dir) => store
+                .migrate_at_startup(dir, after(0).naive_utc())
+                .expect("startup"),
+            None => store.migrate().expect("migrate"),
+        }
+        self.tracker = Tracker::new(store, self.processes.clone());
+    }
+
+    /// The identity key of the app with this executable path.
+    fn identity_of_path(&self, path: &str) -> String {
+        let app_id: i64 = self
+            .conn()
+            .query_row(
+                "SELECT id FROM apps WHERE executable_path = ?1",
+                [path],
+                |r| r.get(0),
+            )
+            .expect("app");
+        self.tracker
+            .store()
+            .software_identity_key_for_app(app_id)
+            .unwrap()
+            .expect("key")
     }
 
     fn try_tick<Tz: TimeZone>(
@@ -3404,4 +3435,116 @@ fn locking_after_activity_takes_back_from_the_last_input() {
     );
     assert_timeline_matches_daily_totals(&rig);
     assert_app_active_matches_timeline(&rig);
+}
+
+const SW_OLD: &str = r"E:\software\SolidWorks\MAIN\SOLIDWORKS\SLDWORKS.exe";
+const SW_NEW: &str = r"D:\Program Files\SOLIDWORKS Corp\SOLIDWORKS\SLDWORKS.exe";
+
+fn solidworks(pid: u32, path: &str) -> ProcessSnapshot {
+    ProcessSnapshot {
+        pid,
+        process_name: "SLDWORKS.exe".to_string(),
+        executable_path: path.to_string(),
+        has_visible_window: true,
+        ..Default::default()
+    }
+}
+
+fn company_reader(pairs: &[(&'static str, &'static str)]) -> CompanyReader {
+    let pairs = pairs.to_vec();
+    Box::new(move |path: &str| {
+        pairs
+            .iter()
+            .find(|(known, _)| known.eq_ignore_ascii_case(path))
+            .map(|(_, company)| company.to_string())
+    })
+}
+
+fn identity_count(rig: &Rig) -> i64 {
+    rig.conn()
+        .query_row("SELECT COUNT(*) FROM software_identities", [], |r| r.get(0))
+        .unwrap()
+}
+
+#[test]
+fn startup_fold_of_two_install_folders_keeps_the_timeline_equalities() {
+    let mut rig = Rig::new();
+    // Before v0.5.2 the two folders were two identities.
+    rig.reopen_with(
+        company_reader(&[(SW_OLD, "Old vendor"), (SW_NEW, "New vendor")]),
+        None,
+    );
+    for t in (0..60).step_by(5) {
+        rig.tick(after(t), FIVE, &[solidworks(1, SW_OLD)], Some(1), true);
+    }
+    let both = [solidworks(1, SW_OLD), solidworks(2, SW_NEW)];
+    for t in (60..120).step_by(5) {
+        rig.tick(after(t), FIVE, &both, Some(2), true);
+    }
+    for t in (120..150).step_by(5) {
+        rig.tick(after(t), FIVE, &both, Some(1), true);
+    }
+    let old_key = rig.identity_of_path(SW_OLD);
+    assert_ne!(old_key, rig.identity_of_path(SW_NEW));
+    assert_timeline_matches_daily_totals(&rig);
+    // The D: identity is the newer one, though its key sorts first.
+    rig.conn()
+        .execute(
+            "UPDATE software_identities SET created_at = '2026-01-01 00:00:00' WHERE identity_key = ?1",
+            [&old_key],
+        )
+        .unwrap();
+
+    let backups = tempfile::TempDir::new().unwrap();
+    rig.reopen_with(
+        company_reader(&[(SW_OLD, "SolidWorks Corp"), (SW_NEW, "solidworks corp")]),
+        Some(backups.path()),
+    );
+    assert_eq!(identity_count(&rig), 1);
+    assert_eq!(rig.identity_of_path(SW_NEW), old_key);
+    assert_timeline_matches_daily_totals(&rig);
+    assert_eq!(std::fs::read_dir(backups.path()).unwrap().count(), 1);
+
+    // Tracking goes on into the one identity.
+    for t in (150..180).step_by(5) {
+        rig.tick(after(t), FIVE, &both, Some(2), true);
+    }
+    assert_eq!(identity_count(&rig), 1);
+    assert_timeline_matches_daily_totals(&rig);
+}
+
+#[test]
+fn a_new_install_folder_seen_while_tracking_credits_the_existing_identity() {
+    let mut rig = Rig::new();
+    rig.reopen_with(
+        company_reader(&[(SW_OLD, "SolidWorks Corp"), (SW_NEW, "SolidWorks Corp")]),
+        None,
+    );
+    for t in (0..30).step_by(5) {
+        rig.tick(after(t), FIVE, &[solidworks(1, SW_OLD)], Some(1), true);
+    }
+    for t in (30..60).step_by(5) {
+        rig.tick(
+            after(t),
+            FIVE,
+            &[solidworks(1, SW_OLD), solidworks(2, SW_NEW)],
+            Some(2),
+            true,
+        );
+    }
+    let key = rig.identity_of_path(SW_OLD);
+    assert_eq!(rig.identity_of_path(SW_NEW), key);
+    assert_eq!(identity_count(&rig), 1);
+    let other_rows: i64 = rig
+        .conn()
+        .query_row(
+            "SELECT (SELECT COUNT(*) FROM daily_software_runtime_usage WHERE identity_key <> ?1)
+                  + (SELECT COUNT(*) FROM daily_software_focus_usage WHERE identity_key <> ?1)
+                  + (SELECT COUNT(*) FROM timeline_window_spans WHERE identity_key <> ?1)",
+            [&key],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(other_rows, 0);
+    assert_timeline_matches_daily_totals(&rig);
 }

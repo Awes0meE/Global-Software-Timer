@@ -45,7 +45,11 @@ pub struct AppState {
 impl AppState {
     pub fn new(db_path: PathBuf) -> Result<Self, crate::storage::StoreError> {
         let store = Store::open(&db_path)?;
-        store.migrate()?;
+        let backups_dir = db_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."))
+            .join(crate::restore::BACKUPS_DIR_NAME);
+        store.migrate_at_startup(&backups_dir, chrono::Local::now().naive_local())?;
         store.recover_open_sessions()?;
         let summary_store = Mutex::new(Store::open_read_only(&db_path)?);
         let tracker = Tracker::new(store, SysinfoProcessSource::new());

@@ -1563,7 +1563,9 @@ mod tests {
 
     #[test]
     fn process_name_fallback_picks_the_most_recently_seen_identity() {
-        let (db, store) = migrated_store();
+        let (db, mut store) = migrated_store();
+        // Different publishers, so the two folders stay two identities (v0.5.2).
+        store.set_company_reader(Box::new(|path: &str| Some(path[..1].to_string())));
         let identity = |path: &str| {
             let app_id = store.upsert_app("Code.exe", path, "Code.exe").unwrap().id;
             store

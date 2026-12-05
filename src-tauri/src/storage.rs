@@ -3,11 +3,11 @@ use crate::domain::{
     AppIdentity, AppRuntimeStatus, AppUsageSummary, DailySystemUsage, RunEventKind,
     SoftwareIdentity, SoftwarePageRow, SoftwarePageRows, UsageSession,
 };
-use chrono::{DateTime, Local, NaiveDate, SecondsFormat, Utc};
+use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use thiserror::Error;
 
@@ -54,8 +54,50 @@ pub const SCHEMA_VERSION: i64 = 3;
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 static NEXT_SAVEPOINT_ID: AtomicU64 = AtomicU64::new(0);
 
+/// The `CompanyName` of the executable at a path, or `None` when the file is
+/// missing or carries none. Only used to keep two programs with the same file
+/// name apart (v0.5.2); the company is never stored.
+pub type CompanyReader = Box<dyn Fn(&str) -> Option<String> + Send>;
+
+/// Saves a full copy of the database before a fold moves recorded history.
+type MergeBackup<'a> = &'a dyn Fn() -> Result<PathBuf, String>;
+
+/// Executable stems too common to say two installs are one software.
+const GENERIC_EXECUTABLE_STEMS: &[&str] = &[
+    "launcher",
+    "game",
+    "start",
+    "client",
+    "main",
+    "app",
+    "run",
+    "play",
+    "setup",
+    "install",
+    "installer",
+    "update",
+    "updater",
+    "uninstall",
+    "unins000",
+    "bootstrap",
+    "helper",
+    "host",
+    "server",
+    "service",
+    "electron",
+];
+
 pub struct Store {
     conn: Connection,
+    companies: CompanyReader,
+}
+
+/// An `app:` identity considered for folding with others of its file name.
+struct FoldCandidate {
+    key: String,
+    path: String,
+    /// `None` for an identity not written yet, which is the newest.
+    created_at: Option<String>,
 }
 
 /// A nested-safe transaction boundary that rolls back unless explicitly committed.
@@ -91,14 +133,14 @@ impl Store {
         let conn = Connection::open(path)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        Ok(Self { conn })
+        Ok(Self::with_connection(conn))
     }
 
     pub fn open_read_only(path: impl AsRef<Path>) -> StoreResult<Self> {
         let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        Ok(Self { conn })
+        Ok(Self::with_connection(conn))
     }
 
     /// Wraps a connection the caller configured, e.g. a restore copy opened
@@ -106,11 +148,23 @@ impl Store {
     pub fn from_connection(conn: Connection) -> StoreResult<Self> {
         conn.busy_timeout(BUSY_TIMEOUT)?;
         conn.pragma_update(None, "foreign_keys", "ON")?;
-        Ok(Self { conn })
+        Ok(Self::with_connection(conn))
     }
 
     pub fn into_connection(self) -> Connection {
         self.conn
+    }
+
+    fn with_connection(conn: Connection) -> Self {
+        Self {
+            conn,
+            companies: Box::new(crate::version_info::company_name),
+        }
+    }
+
+    /// Replaces the version-resource reader; tests hand in fake companies.
+    pub fn set_company_reader(&mut self, reader: CompanyReader) {
+        self.companies = reader;
     }
 
     pub fn savepoint(&self) -> StoreResult<StoreSavepoint<'_>> {
@@ -126,7 +180,30 @@ impl Store {
         })
     }
 
+    /// Brings the schema up to date and refreshes identities. Decides no new
+    /// fold of existing identities (see [`Store::migrate_at_startup`]).
     pub fn migrate(&self) -> StoreResult<()> {
+        self.migrate_with(None)
+    }
+
+    /// [`Store::migrate`] as the app runs it on every start: it also folds
+    /// existing identities of one software installed in several folders.
+    /// When a fold moves recorded history, a full copy of the database goes
+    /// to `backups_dir\GST-合并前-<now>.db` first; without that copy nothing
+    /// is folded this time.
+    pub fn migrate_at_startup(&self, backups_dir: &Path, now: NaiveDateTime) -> StoreResult<()> {
+        let backup = || -> Result<PathBuf, String> {
+            let db_path = self
+                .conn
+                .path()
+                .filter(|path| !path.is_empty())
+                .ok_or_else(|| "the database has no file".to_string())?;
+            crate::maintenance::backup_before_merge(Path::new(db_path), backups_dir, now)
+        };
+        self.migrate_with(Some(&backup))
+    }
+
+    fn migrate_with(&self, merge_backup: Option<MergeBackup<'_>>) -> StoreResult<()> {
         let version: i64 = self
             .conn
             .query_row("PRAGMA user_version", [], |row| row.get(0))?;
@@ -155,8 +232,23 @@ impl Store {
         // Columns added in place without a schema bump (v0.4.9 tray_seconds) must reach every
         // existing database, not only one built from version 0.
         self.ensure_daily_software_runtime_usage_columns()?;
-        self.maintain_software_identities()?;
+        // v0.5.2, also without a schema bump: on every start, never only in the baseline.
+        self.create_identity_alias_table()?;
+        self.maintain_software_identities(merge_backup)?;
         transaction.commit()
+    }
+
+    fn create_identity_alias_table(&self) -> StoreResult<()> {
+        self.conn.execute_batch(
+            r#"
+            CREATE TABLE IF NOT EXISTS software_identity_aliases (
+                alias_key TEXT PRIMARY KEY,
+                canonical_key TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            "#,
+        )?;
+        Ok(())
     }
 
     fn create_baseline_schema(&self) -> StoreResult<()> {
@@ -542,8 +634,17 @@ impl Store {
     }
 
     /// Refresh derived identity metadata at startup, outside summary read paths.
-    pub fn maintain_software_identities(&self) -> StoreResult<()> {
+    /// With `merge_backup`, first decide which existing identities are one
+    /// software in several folders (v0.5.2), so the refresh and the
+    /// consolidation below already fold them.
+    fn maintain_software_identities(
+        &self,
+        merge_backup: Option<MergeBackup<'_>>,
+    ) -> StoreResult<()> {
         let transaction = self.savepoint()?;
+        if let Some(backup) = merge_backup {
+            self.decide_identity_aliases(backup)?;
+        }
         let app_ids = {
             let mut stmt = self
                 .conn
@@ -567,9 +668,11 @@ impl Store {
     }
 
     /// Folds identities whose grouping rule changed (for example per-version
-    /// install paths) into the identity their member apps now resolve to.
-    /// Idempotent; runs inside the startup maintenance savepoint.
+    /// install paths) into the identity their member apps now resolve to,
+    /// aliases of folded install folders (v0.5.2) included, so it never undoes
+    /// a fold. Idempotent; runs inside the startup maintenance savepoint.
     fn consolidate_software_identities(&self) -> StoreResult<()> {
+        let aliases = self.identity_aliases()?;
         let memberships = {
             let mut stmt = self.conn.prepare(
                 "SELECT identity_key, app_id FROM software_identity_members ORDER BY identity_key, app_id",
@@ -581,9 +684,9 @@ impl Store {
         };
         let mut targets_by_key: HashMap<String, HashSet<Option<String>>> = HashMap::new();
         for (identity_key, app_id) in memberships {
-            let expected = self
-                .find_app_by_id(app_id)?
-                .map(|app| software_identity_parts_for_app(&app).identity_key);
+            let expected = self.find_app_by_id(app_id)?.map(|app| {
+                resolve_identity_alias(&aliases, software_identity_parts_for_app(&app).identity_key)
+            });
             if expected.as_deref() == Some(identity_key.as_str()) {
                 targets_by_key.entry(identity_key).or_default().insert(None);
                 continue;
@@ -609,7 +712,246 @@ impl Store {
             };
             self.merge_software_identity(&old_key, &new_identity)?;
         }
+
+        // An alias identity with no member left to move it (an app now
+        // hidden, say) still folds into its canonical identity.
+        let mut alias_keys = aliases.keys().collect::<Vec<_>>();
+        alias_keys.sort();
+        for alias_key in alias_keys {
+            if self.find_software_identity(alias_key)?.is_none() {
+                continue;
+            }
+            let Some(canonical) = self.find_software_identity(&aliases[alias_key])? else {
+                continue;
+            };
+            self.merge_software_identity(alias_key, &canonical)?;
+        }
         Ok(())
+    }
+
+    /// `alias_key -> canonical_key` of every folded install folder.
+    fn identity_aliases(&self) -> StoreResult<HashMap<String, String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT alias_key, canonical_key FROM software_identity_aliases")?;
+        let rows = stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        rows.collect::<Result<HashMap<_, _>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    /// `(alias_key, canonical_key)` of every folded install folder, by alias.
+    pub fn software_identity_aliases(&self) -> StoreResult<Vec<(String, String)>> {
+        let mut aliases = self.identity_aliases()?.into_iter().collect::<Vec<_>>();
+        aliases.sort();
+        Ok(aliases)
+    }
+
+    /// The identity an app's computed key stands for.
+    fn resolved_identity_key(&self, computed: String) -> StoreResult<String> {
+        let canonical = self
+            .conn
+            .query_row(
+                "SELECT canonical_key FROM software_identity_aliases WHERE alias_key = ?1",
+                params![computed],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(canonical.unwrap_or(computed))
+    }
+
+    /// Startup half of v0.5.2's fold: groups the existing `app:` identities
+    /// by the same-software rule and writes an alias for every identity but
+    /// the oldest of each group. Aliases are never re-decided, and identities
+    /// that are already aliases are not considered again. When an alias would
+    /// move recorded history, `backup` runs first; if it fails, nothing is
+    /// decided this time.
+    fn decide_identity_aliases(&self, backup: MergeBackup<'_>) -> StoreResult<()> {
+        let mut by_file_name: HashMap<String, Vec<FoldCandidate>> = HashMap::new();
+        for candidate in self.fold_candidates()? {
+            if let Some(file_name) = foldable_file_name(&candidate) {
+                by_file_name.entry(file_name).or_default().push(candidate);
+            }
+        }
+        let mut file_names = by_file_name.keys().cloned().collect::<Vec<_>>();
+        file_names.sort();
+        let mut decided = Vec::new();
+        for file_name in file_names {
+            let bucket = by_file_name.remove(&file_name).unwrap_or_default();
+            if bucket.len() < 2 {
+                continue;
+            }
+            let bucket = self.current_identities(bucket)?;
+            if bucket.len() < 2 {
+                continue;
+            }
+            for group in same_software_groups(bucket, &self.companies) {
+                let canonical = &group[0].key;
+                decided.extend(
+                    group[1..]
+                        .iter()
+                        .map(|member| (member.key.clone(), canonical.clone())),
+                );
+            }
+        }
+        if decided.is_empty() {
+            return Ok(());
+        }
+        let mut moves_history = false;
+        for (alias_key, _) in &decided {
+            if self.identity_has_history(alias_key)? {
+                moves_history = true;
+                break;
+            }
+        }
+        if moves_history {
+            match backup() {
+                Ok(path) => eprintln!(
+                    "folding {} install folders; copy kept at {}",
+                    decided.len(),
+                    path.display()
+                ),
+                Err(error) => {
+                    eprintln!("install folders not folded, no copy could be made: {error}");
+                    return Ok(());
+                }
+            }
+        }
+        for (alias_key, canonical_key) in decided {
+            self.write_identity_alias(&alias_key, &canonical_key)?;
+        }
+        Ok(())
+    }
+
+    /// Tracking half of v0.5.2's fold: an `app:` identity about to be
+    /// written for the first time joins an existing identity of the same
+    /// software, so a new install folder never starts a row of its own.
+    /// Returns the canonical key it joined.
+    fn join_existing_install(&self, parts: &SoftwareIdentityParts) -> StoreResult<Option<String>> {
+        let new = FoldCandidate {
+            key: parts.identity_key.clone(),
+            path: parts.representative_executable_path.clone(),
+            created_at: None,
+        };
+        let Some(file_name) = foldable_file_name(&new) else {
+            return Ok(None);
+        };
+        let bucket = self
+            .fold_candidates()?
+            .into_iter()
+            .filter(|candidate| {
+                foldable_file_name(candidate).as_deref() == Some(file_name.as_str())
+            })
+            .collect::<Vec<_>>();
+        let mut bucket = self.current_identities(bucket)?;
+        if bucket.is_empty() {
+            return Ok(None);
+        }
+        bucket.push(new);
+        let Some(group) = same_software_groups(bucket, &self.companies)
+            .into_iter()
+            .find(|group| group.iter().any(|member| member.created_at.is_none()))
+        else {
+            return Ok(None);
+        };
+        // The new identity sorts last, so the group's first member exists.
+        let canonical = group[0].key.clone();
+        self.write_identity_alias(&parts.identity_key, &canonical)?;
+        Ok(Some(canonical))
+    }
+
+    /// Every `app:` identity that is not an alias, by key.
+    fn fold_candidates(&self) -> StoreResult<Vec<FoldCandidate>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT identity_key, representative_executable_path, created_at
+             FROM software_identities
+             WHERE identity_key LIKE 'app:%'
+               AND identity_key NOT IN (SELECT alias_key FROM software_identity_aliases)
+             ORDER BY identity_key",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(FoldCandidate {
+                key: row.get(0)?,
+                path: row.get(1)?,
+                created_at: Some(row.get(2)?),
+            })
+        })?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(StoreError::from)
+    }
+
+    /// Keeps the candidates some member app still resolves to. Identities
+    /// left over from an older grouping rule (per-version paths) are folded
+    /// by `consolidate_software_identities` instead and are no canonical.
+    fn current_identities(
+        &self,
+        candidates: Vec<FoldCandidate>,
+    ) -> StoreResult<Vec<FoldCandidate>> {
+        let aliases = self.identity_aliases()?;
+        let mut current = Vec::new();
+        for candidate in candidates {
+            for app_id in self.software_identity_member_ids(&candidate.key)? {
+                let Some(app) = self.find_app_by_id(app_id)? else {
+                    continue;
+                };
+                let key = resolve_identity_alias(
+                    &aliases,
+                    software_identity_parts_for_app(&app).identity_key,
+                );
+                if key == candidate.key {
+                    current.push(candidate);
+                    break;
+                }
+            }
+        }
+        Ok(current)
+    }
+
+    /// Points `alias_key` at `canonical_key`, and every alias that pointed at
+    /// `alias_key` too, so no chain forms.
+    fn write_identity_alias(&self, alias_key: &str, canonical_key: &str) -> StoreResult<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO software_identity_aliases (alias_key, canonical_key) VALUES (?1, ?2)",
+            params![alias_key, canonical_key],
+        )?;
+        self.conn.execute(
+            "UPDATE software_identity_aliases SET canonical_key = ?2 WHERE canonical_key = ?1",
+            params![alias_key, canonical_key],
+        )?;
+        Ok(())
+    }
+
+    /// Whether another member app of `identity_key` carries a user rename.
+    fn identity_has_other_renamed_member(
+        &self,
+        identity_key: &str,
+        app_id: i64,
+    ) -> StoreResult<bool> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (
+                     SELECT 1 FROM software_identity_members m JOIN apps a ON a.id = m.app_id
+                     WHERE m.identity_key = ?1 AND m.app_id <> ?2 AND a.is_user_renamed = 1
+                 )",
+                params![identity_key, app_id],
+                |row| row.get(0),
+            )
+            .map_err(StoreError::from)
+    }
+
+    /// Whether folding `identity_key` would move recorded rows.
+    fn identity_has_history(&self, identity_key: &str) -> StoreResult<bool> {
+        self.conn
+            .query_row(
+                "SELECT EXISTS (SELECT 1 FROM daily_software_runtime_usage WHERE identity_key = ?1)
+                     OR EXISTS (SELECT 1 FROM daily_software_focus_usage WHERE identity_key = ?1)
+                     OR EXISTS (SELECT 1 FROM timeline_segments WHERE focus_identity_key = ?1)
+                     OR EXISTS (SELECT 1 FROM timeline_window_spans WHERE identity_key = ?1)
+                     OR EXISTS (SELECT 1 FROM focused_software_identities WHERE identity_key = ?1)
+                     OR EXISTS (SELECT 1 FROM hidden_software_identities WHERE identity_key = ?1)",
+                params![identity_key],
+                |row| row.get(0),
+            )
+            .map_err(StoreError::from)
     }
 
     fn merge_software_identity(
@@ -905,7 +1247,9 @@ impl Store {
             return Ok(None);
         };
 
-        Ok(Some(software_identity_parts_for_app(&app).identity_key))
+        Ok(Some(self.resolved_identity_key(
+            software_identity_parts_for_app(&app).identity_key,
+        )?))
     }
 
     pub fn upsert_software_identity_for_app(&self, app_id: i64) -> StoreResult<SoftwareIdentity> {
@@ -930,9 +1274,25 @@ impl Store {
             .find_app_by_id(app_id)?
             .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
         let mut parts = software_identity_parts_for_app(&app);
+        parts.identity_key = self.resolved_identity_key(parts.identity_key)?;
 
-        if let Some(existing) = self.find_software_identity(&parts.identity_key)? {
-            if !prefer_identity_member(&existing, &parts) {
+        let mut existing = self.find_software_identity(&parts.identity_key)?;
+        if existing.is_none() && parts.identity_key.starts_with("app:") {
+            if let Some(canonical) = self.join_existing_install(&parts)? {
+                existing = self.find_software_identity(&canonical)?;
+                parts.identity_key = canonical;
+            }
+        }
+        if let Some(existing) = existing {
+            // A user rename on any member names the identity (v0.5.2 folds).
+            let other_renamed =
+                self.identity_has_other_renamed_member(&parts.identity_key, app.id)?;
+            let keep_existing = match (app.is_user_renamed, other_renamed) {
+                (true, false) => false,
+                (false, true) => true,
+                _ => !prefer_identity_member(&existing, &parts),
+            };
+            if keep_existing {
                 parts.display_name = existing.display_name;
                 parts.process_name = existing.process_name;
                 parts.representative_executable_path = existing.representative_executable_path;
@@ -1434,6 +1794,7 @@ impl Store {
         // An app's name and identity depend only on its own row, so each is
         // worked out once per app, not once per session.
         let apps = self.app_identities_by_id()?;
+        let aliases = self.identity_aliases()?;
         let mut names_by_app_id: HashMap<i64, Option<(String, String)>> = HashMap::new();
 
         for row in session_rows {
@@ -1443,7 +1804,7 @@ impl Store {
                     let app = apps
                         .get(&row.app_id)
                         .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-                    entry.insert(tracked_app_names(app))
+                    entry.insert(tracked_app_names(app, &aliases))
                 }
             };
             let Some((display_name, identity_key)) = names.clone() else {
@@ -1609,6 +1970,7 @@ impl Store {
             rows.collect::<Result<Vec<_>, _>>()?
         };
 
+        let aliases = self.identity_aliases()?;
         let mut identity_key_by_app_id = HashMap::new();
         for app in app_rows {
             if matches!(
@@ -1618,7 +1980,10 @@ impl Store {
                 continue;
             }
 
-            let identity_key = software_identity_parts_for_app(&app).identity_key;
+            let identity_key = resolve_identity_alias(
+                &aliases,
+                software_identity_parts_for_app(&app).identity_key,
+            );
             identity_key_by_app_id.insert(app.id, identity_key);
         }
 
@@ -2857,7 +3222,10 @@ fn keep_original_case(classified: String, stored: String) -> String {
 
 /// The summary name and identity key of a tracked app, or `None` when the
 /// classifier hides it.
-fn tracked_app_names(app: &AppIdentity) -> Option<(String, String)> {
+fn tracked_app_names(
+    app: &AppIdentity,
+    aliases: &HashMap<String, String>,
+) -> Option<(String, String)> {
     if matches!(
         classify_process(&app.process_name, &app.executable_path),
         Classification::Hidden
@@ -2866,8 +3234,77 @@ fn tracked_app_names(app: &AppIdentity) -> Option<(String, String)> {
     }
     Some((
         display_name_for_app(app),
-        software_identity_parts_for_app(app).identity_key,
+        resolve_identity_alias(aliases, software_identity_parts_for_app(app).identity_key),
     ))
+}
+
+/// The identity a computed key stands for: its canonical key when another
+/// install folder of the same software came first (v0.5.2), else itself.
+fn resolve_identity_alias(aliases: &HashMap<String, String>, computed: String) -> String {
+    match aliases.get(&computed) {
+        Some(canonical) => canonical.clone(),
+        None => computed,
+    }
+}
+
+/// The lowercase executable file name an identity is folded by, or `None`
+/// when the name is too generic to fold (`launcher.exe`). It is the last
+/// segment of the identity key: the file name (never rewritten by
+/// `software_family_key`), or for a packaged app its package family, which
+/// carries the publisher, so two publishers' packages never fold.
+fn foldable_file_name(candidate: &FoldCandidate) -> Option<String> {
+    let key = candidate.key.strip_prefix("app:").unwrap_or(&candidate.key);
+    let file_name = key.rsplit('\\').next().unwrap_or_default().to_lowercase();
+    let stem = file_name.strip_suffix(".exe").unwrap_or(&file_name);
+    if stem.is_empty() || GENERIC_EXECUTABLE_STEMS.contains(&stem) {
+        return None;
+    }
+    Some(file_name)
+}
+
+/// Splits identities sharing one executable file name into groups of one
+/// software, each ordered oldest first (`created_at`, then key; one not
+/// written yet is newest). Two known companies that differ (trimmed,
+/// ignoring case) keep identities apart; a missing file or empty company
+/// conflicts with nothing. With two or more distinct known companies the
+/// identities group by company and those of unknown company stay alone.
+/// Groups of one are left out.
+fn same_software_groups(
+    candidates: Vec<FoldCandidate>,
+    company_of: &CompanyReader,
+) -> Vec<Vec<FoldCandidate>> {
+    let mut known: Vec<(String, Vec<FoldCandidate>)> = Vec::new();
+    let mut unknown = Vec::new();
+    for candidate in candidates {
+        let company = company_of(&candidate.path)
+            .map(|company| company.trim().to_lowercase())
+            .filter(|company| !company.is_empty());
+        match company {
+            Some(company) => match known.iter_mut().find(|(name, _)| *name == company) {
+                Some((_, members)) => members.push(candidate),
+                None => known.push((company, vec![candidate])),
+            },
+            None => unknown.push(candidate),
+        }
+    }
+    let mut groups = if known.len() <= 1 {
+        let mut group = known.pop().map(|(_, members)| members).unwrap_or_default();
+        group.extend(unknown);
+        vec![group]
+    } else {
+        known.into_iter().map(|(_, members)| members).collect()
+    };
+    groups.retain(|group| group.len() >= 2);
+    for group in &mut groups {
+        group.sort_by(|left, right| {
+            (left.created_at.is_none(), &left.created_at, &left.key).cmp(&(
+                right.created_at.is_none(),
+                &right.created_at,
+                &right.key,
+            ))
+        });
+    }
+    groups
 }
 
 fn display_name_for_app(app: &AppIdentity) -> String {
