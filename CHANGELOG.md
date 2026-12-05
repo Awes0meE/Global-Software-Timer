@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Fix (tracking): 活跃 now ends at the last keyboard or mouse input when you walk away. GST waits five minutes without input before it calls you away, and until now those five minutes were all counted as 活跃; now, once it sees you are away, the time since your last input is counted as 挂机 instead, in the day's 活跃, each software's 活跃 and the timeline alike. Pauses shorter than five minutes still count as 活跃. New records only: earlier days keep what they recorded.
+- Fix (tracking): a locked session (Win+L, or Windows locking itself) is no longer 活跃. Until now the first five minutes on the lock screen counted as 活跃. 运行 and 窗口 keep counting while locked, as before. GST reads only whether the session is locked.
+- Fix (tracking): the same software installed in several folders is now one software, history included. Until now each folder was its own entry, so a program installed on two drives showed twice with the same name. Two installs are folded when their program files have the same name and the company names in the files do not disagree; generic names such as `launcher.exe` or `setup.exe` are never folded. The first start after the upgrade backs up the database to `backups\GST-合并前-*.db` before it folds anything. GST reads the company name from the program file for this and does not store it.
+- Fix (tracking): a last-input time stamped a moment after GST read the clock no longer reads as weeks of idle.
+
 ## v0.5.1 - 2026-12-04
 
 - Fix (tracking): GST no longer stops recording when its window goes away without anyone quitting. Closing to the tray was handled only by the page, and the app ended whenever its only window was really closed, so on 2026-12-04 it stopped for 18 minutes with no crash and no one quitting it. Now only the tray's 退出, closing the window with 关闭窗口时 set to exit, 从备份恢复 and 更新并重启 end GST; if the window disappears any other way, recording goes on and GST builds the window again, hidden, so the tray's 打开仪表盘 or starting GST again shows it (at most once every 10 seconds, so a window that keeps failing cannot spin).

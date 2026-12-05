@@ -22,6 +22,8 @@ To tell windowed, tray and background apps apart, GST reads window styles and cl
 
 From v0.5.0, focus is credited only while the foreground window can be seen. For that one window GST also checks whether it is visible, minimized or cloaked by Windows, and its size; a hidden, minimized, cloaked or at most 1-pixel window counts as no software's focus. These checks happen in memory at each sample and are not stored; the window title is still not read.
 
+From v0.5.2, GST also asks Windows at each sample whether the session is locked, so a locked screen does not count as active time. Of the session information Windows returns it reads only the lock flag; the user, domain and station names in the same answer are ignored. To fold one software installed in several folders into one entry, GST reads the company name from the version information of program files that share a file name with another tracked program. The company name is compared in memory and is not stored. A database copy, `backups\GST-合并前-*.db`, stays on this computer when such a fold first happens.
+
 ## What v0.5.1 does not record
 
 - Window titles
