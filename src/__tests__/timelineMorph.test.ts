@@ -13,6 +13,7 @@ import {
   THUD_FRAMES,
   THUD_MS,
   TURN_MARGIN,
+  TURN_ROOM,
   WAVE_FRONTS,
   WAVE_PUSH,
   cubicBezier,
@@ -208,12 +209,14 @@ describe("frames", () => {
     expect(first.pills).toBeLessThan(1);
     for (const car of first.cars) {
       const own = plan.cars[car.car];
+      // A car past the mouth takes over on the turn (TURN_ROOM): see the late-day test.
+      if (own.x0 > plan.path.turnX) continue;
       expect(car.y).toBeCloseTo(PILL.top + PILL.height / 2, 0);
       expect(Math.abs(car.x - own.x0)).toBeLessThan(6);
     }
     const tight = plan.frame(msOf("open", 250));
     const inBand = tight.cars.filter((car) => car.s < -60).sort((a, b) => a.x - b.x);
-    for (let i = 1; i < inBand.length; i += 1) expect(inBand[i].x - inBand[i - 1].x).toBeCloseTo(plan.cars[0].w0, 0);
+    for (let i = 1; i < inBand.length; i += 1) expect(inBand[i].x - inBand[i - 1].x).toBeCloseTo(plan.pitch, 0);
     // Cars left of the band's left-hand end are under it.
     for (const car of tight.cars.filter((item) => item.clipped && item.x + item.along / 2 <= plan.maskX)) expect(car.hidden).toBe(true);
   });
@@ -234,7 +237,7 @@ describe("frames", () => {
     const flight = spacing((s) => s > CATAPULT + 10 && s < ringAt - BRAKE - 10);
     const ring = spacing((s) => s > ringAt + 10);
     expect(band.length * flight.length * ring.length).toBeGreaterThan(0);
-    for (const gap of band) expect(gap).toBeCloseTo(plan.cars[0].w0, 0);
+    for (const gap of band) expect(gap).toBeCloseTo(plan.pitch, 0);
     for (const gap of flight) expect(gap / bar).toBeCloseTo(FLY, 1);
     for (const gap of ring) expect(gap / bar).toBeCloseTo(1, 1);
   });
@@ -281,9 +284,10 @@ describe("frames", () => {
     const lifted = plan.frame(msOf("close", 440));
     expect(lifted.air).toBeCloseTo(1 + READY_AIR);
     const home = plan.frame(msOf("close", 1620));
-    const shown = home.cars.filter((car) => !car.hidden).sort((a, b) => a.x - b.x);
+    const shown = home.cars.filter((car) => !car.hidden && car.s <= 0).sort((a, b) => a.x - b.x);
+    expect(shown.length).toBeGreaterThan(10);
     for (const car of shown) expect(car.y).toBeCloseTo(PILL.top + PILL.height / 2, 0);
-    for (let i = 1; i < shown.length; i += 1) expect(shown[i].x - shown[i - 1].x).toBeCloseTo(plan.cars[0].w0, 0);
+    for (let i = 1; i < shown.length; i += 1) expect(shown[i].x - shown[i - 1].x).toBeCloseTo(plan.pitch, 0);
     expect(plan.frame(1).pills).toBe(1);
     expect(plan.frame(1).cars).toEqual([]);
   });
@@ -300,6 +304,67 @@ describe("frames", () => {
   it("copes with a day without bars", () => {
     const plan = morphPlan(input("open", { bars: [] }));
     expect(plan.frame(0.5).cars).toEqual([]);
+  });
+});
+
+describe("a zoomed 视窗, or 此刻 at the band's right-hand end", () => {
+  // 1小时 round 21:30: a quarter hour is a quarter of the band, and the last car stands at the band's right-hand end.
+  const zoomed = (direction: MorphDirection) =>
+    input(direction, { viewStart: DAY_START + 21 * HOUR, viewEnd: DAY_START + 22 * HOUR, t: DAY_START + 22 * HOUR });
+  const ms = [4, 60, 120, 180, 250, 300, 400, 500, 600, 800, 1000, 1200, 1399];
+  const pitch24 = BAND.width / 96;
+
+  it("closes the cars up as long as a quarter hour is on the whole day's band, not as wide as the zoomed pills", () => {
+    const plan = morphPlan(zoomed("open"));
+    expect(plan.cars[0].w0).toBeGreaterThan(200);
+    expect(plan.pitch).toBeCloseTo(pitch24);
+    const tight = plan.frame(msOf("open", 250));
+    const inBand = tight.cars.filter((car) => car.s < -60).sort((a, b) => a.x - b.x);
+    expect(inBand.length).toBeGreaterThan(2);
+    for (let i = 1; i < inBand.length; i += 1) expect(inBand[i].x - inBand[i - 1].x).toBeCloseTo(pitch24, 0);
+  });
+
+  it("never draws a car past the mouth longer than the whole day's car, nor a slice in the band reaching past the mouth", () => {
+    for (const direction of ["open", "close"] as const) {
+      const plan = morphPlan(zoomed(direction));
+      // The dial's bar in the air, and on a closing the hand's swell it starts from.
+      const bar = (BAR_W + 2.8) * plan.unit * (1 + READY_AIR);
+      for (let at = 0; at <= 1400; at += 5) {
+        for (const car of plan.frame(msOf(direction, at)).cars) {
+          const label = `${direction} ${at} ms, s ${car.s.toFixed(1)}`;
+          if (car.s > 0) expect(car.along, label).toBeLessThanOrEqual(Math.max(pitch24, bar) + 0.01);
+          else expect(car.along / 2, label).toBeLessThanOrEqual(Math.max(pitch24 / 2, -car.s) + 0.01);
+        }
+      }
+    }
+  });
+
+  it("still turns down in a round turn: the mouth moves left of 此刻 rather than squeeze the turn", () => {
+    const plan = morphPlan(zoomed("open"));
+    const { turnR, lowY, lineY, turnX } = plan.path;
+    expect(turnR).toBeCloseTo(Math.min((lowY - lineY) / 2, TURN_ROOM));
+    expect(turnX + turnR).toBeLessThanOrEqual(1440 - TURN_MARGIN);
+  });
+
+  it("turns as round late in the day at 24小时 too; the cars past the mouth take over on the turn", () => {
+    const plan = morphPlan(input("open", { viewStart: DAY_START, viewEnd: DAY_END, t: DAY_START + 23.9 * HOUR }));
+    const { turnR, lowY, lineY, turnX } = plan.path;
+    expect(turnR).toBeCloseTo(Math.min((lowY - lineY) / 2, TURN_ROOM));
+    // A car past the mouth takes over on the turn, as far along it as its pill was past the mouth (its pill dissolves
+    // while it is seen, within 130 ms): nothing of the train jumps.
+    const first = plan.frame(msOf("open", 4));
+    expect(first.cars.some((car) => car.s > 20)).toBe(true);
+    for (const car of first.cars) expect(Math.abs(car.s - (plan.cars[car.car].x0 - turnX))).toBeLessThan(10);
+    // From frame to frame a car moves no further than its way along the path: no jump where the line meets the turn.
+    let last = first.cars;
+    for (let at = 6; at <= 400; at += 2) {
+      const now = plan.frame(msOf("open", at)).cars;
+      for (const car of now) {
+        const before = last.find((item) => item.car === car.car)!;
+        expect(Math.hypot(car.x - before.x, car.y - before.y), `${at} ms`).toBeLessThanOrEqual(Math.abs(car.s - before.s) * 1.1 + 2);
+      }
+      last = now;
+    }
   });
 });
 

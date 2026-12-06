@@ -6,9 +6,10 @@
  * THE TRACK THE TRAIN RUNS ON
  * One fixed path, the shape of a running track, that ends in the ring as it waits in the air (the READY ring: the
  * dial's ring READY_AIR larger, where the dial is). Every quarter hour that had the 专注 is a car, a small rounded
- * rectangle that keeps to the path:
+ * rectangle that keeps to the path (as long as a quarter hour is on the band at 24小时, whatever the 视窗):
  *   1 right, level, along the band's own line, to the band's right-hand end;
- *   2 down round the end (two quarter turns as wide as the window leaves room for, a straight between them);
+ *   2 down round the end (two quarter turns as wide as the window leaves room for, a straight between them; when
+ *     此刻 stands near the band's right-hand end the turn begins left of it, so it is never narrower than TURN_ROOM);
  *   3 back to the left, level, on the line the ready ring stands on;
  *   4 up onto the ready ring where that line touches it (its lowest point), clockwise, like a chain running onto a
  *     sprocket. When the last car (00:00) has come round to the top the ring is whole: 00 on top, the day clockwise.
@@ -264,6 +265,12 @@ export function thudProgress(p: number): number | null {
 export const READY_AIR = 0.12;
 /** The path's turn at the band's end keeps this far from the window's right-hand edge, px. */
 export const TURN_MARGIN = 44;
+/**
+ * The turn is at least this wide, px, where the drop leaves room for it: when 此刻 stands near the band's right-hand
+ * end (自动 today, a zoomed 视窗, a late hour) the mouth moves left of the train's head instead, and the cars past
+ * it take over on the turn. A narrower turn reads as a right angle, the cars standing off it like spines.
+ */
+export const TURN_ROOM = 120;
 /** How many times faster than on the ring a car flies between the catapult and the brake. */
 export const FLY = 5;
 /** The catapult takes a car from the band's speed to FLY over this much path, px; the brake takes it back over this. */
@@ -298,8 +305,10 @@ export interface TrackPath {
 export function trackPath(lineY: number, headX: number, pitch: number, ring: ViewportRing, viewportWidth: number): TrackPath {
   const readyR = ring.rInner * (1 + READY_AIR);
   const lowY = ring.cy + readyR;
-  const turnX = Math.max(ring.cx + 60, Math.min(headX + pitch * 0.75, viewportWidth - TURN_MARGIN - 34));
   const half = Math.max(40, (lowY - lineY) / 2);
+  /** The width the turn needs right of the mouth: the mouth moves left of the head rather than give less. */
+  const room = Math.max(34, Math.min(half, TURN_ROOM));
+  const turnX = Math.max(ring.cx + 60, Math.min(headX + pitch * 0.75, viewportWidth - TURN_MARGIN - room));
   const turnR = Math.max(34, Math.min(half, viewportWidth - TURN_MARGIN - turnX));
   const quarter = (Math.PI / 2) * turnR;
   const sideLen = Math.max(0, lowY - lineY - 2 * turnR);
@@ -424,6 +433,11 @@ export interface MorphPlan {
   cars: MorphCar[];
   /** Px per dial unit. */
   unit: number;
+  /**
+   * A car's length once the train has closed up: a quarter hour on the band at 24小时, whatever the 视窗 (a zoomed
+   * band's slices shrink to it as they close up).
+   */
+  pitch: number;
   /** The band's left-hand end: a car left of it, on the band's line, is under the band's end and not seen. */
   maskX: number;
   /** The pills' height in the band. */
@@ -453,8 +467,8 @@ export function morphPlan(input: MorphInput): MorphPlan {
     return { bar, u, x0: xOf(u), w0: Math.max(2, lenBand / DIAL_CELLS), past: bar.start < input.t, behind: count - 1 - index };
   });
 
-  /** A car's length in the band. */
-  const pitch = Math.max(2, lenBand / DIAL_CELLS);
+  /** A car's length in the closed-up train: never the zoomed band's (a quarter of it at 1小时). */
+  const pitch = Math.max(2, band.width / DIAL_CELLS);
   /** The head of the closed-up train: the last car's own place, never past the band's end. */
   const headX = count > 0 ? Math.min(cars[count - 1].x0, band.x + band.width) : band.x + band.width;
   const path = trackPath(lineY, headX, pitch, ring, viewport.width);
@@ -556,7 +570,11 @@ export function morphPlan(input: MorphInput): MorphPlan {
       const k = smooth((s - headFrom) / Math.max(1, ringAt - headFrom));
       const bar = car.bar.length * unit * air;
       let across = lerp(pillHeight, bar, k);
-      let along = lerp(car.w0, input.barWidth * unit * air, k);
+      // A slice of a zoomed band's pill shrinks to a car's length as the train closes up. It never reaches past the
+      // mouth: it is a car's length by the time it gets there, and no longer from there on.
+      const sliced = lerp(car.w0, pitch, gathered);
+      const slice = Math.min(sliced, s > 0 ? pitch : Math.max(pitch, -2 * s));
+      let along = lerp(slice, input.barWidth * unit * air, k);
       let inward = 0;
       if (swell > 0) {
         const m = swell * input.swellAt(car.bar.index, playhead);
@@ -582,7 +600,7 @@ export function morphPlan(input: MorphInput): MorphPlan {
     return result;
   };
 
-  return { direction, path, cars, unit, maskX, pillHeight, frame };
+  return { direction, path, cars, unit, pitch, maskX, pillHeight, frame };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

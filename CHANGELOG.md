@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Fix (timeline): the `回放` transition no longer breaks up when the 视窗 is zoomed in or 此刻 stands near the right-hand end of the band, as it does at `自动` on today. The quarter-hour cars kept the width a quarter hour has in a zoomed band (a quarter of the band at `1小时`) and the turn down at the band's end could shrink to 34 px, so the train bent at a right angle and the long cars, smeared by their speed, stood off the turn like spines. The cars now close up to the length a quarter hour has at `24小时`, and the turn is at least 120 px wide (it begins left of 此刻 when there is no room right of it).
+
 ## v0.5.2 - 2026-12-05
 
 - Fix (tracking): 活跃 now ends at the last keyboard or mouse input when you walk away. GST waits five minutes without input before it calls you away, and until now those five minutes were all counted as 活跃; now, once it sees you are away, the time since your last input is counted as 挂机 instead, in the day's 活跃, each software's 活跃 and the timeline alike. Pauses shorter than five minutes still count as 活跃. New records only: earlier days keep what they recorded.
