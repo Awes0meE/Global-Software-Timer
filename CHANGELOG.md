@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Fix (timeline): the `回放` transition no longer breaks up when the 视窗 is zoomed in or 此刻 stands near the right-hand end of the band, as it does at `自动` on today. The quarter-hour cars kept the width a quarter hour has in a zoomed band (a quarter of the band at `1小时`) and the turn down at the band's end could shrink to 34 px, so the train bent at a right angle and the long cars, smeared by their speed, stood off the turn like spines. The cars now close up to the length a quarter hour has at `24小时`, and the turn is at least 120 px wide (it begins left of 此刻 when there is no room right of it).
+- Fix (deps): `cookie` 0.18.3 (Dependabot alert #51). GST does not build the affected private-cookie code.
 
 ## v0.5.2 - 2026-12-05
 
