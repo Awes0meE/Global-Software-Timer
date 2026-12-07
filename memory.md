@@ -1,6 +1,6 @@
 # Project Memory
 
-Last updated: 2026-11-30
+Last updated: 2026-12-07
 
 ## Product Decisions
 
@@ -62,6 +62,7 @@ Last updated: 2026-11-30
 - Focus needs a visible foreground window (v0.5.0, `window_info::classify_foreground_window`): hidden, minimized, cloaked or ≤ 1 px means no focus identity for that tick; visible popups, tool and fullscreen windows still count. New records only.
 - Focus counts as window (v0.5.1, `run_tracker_tick_with_foreground`): the app in focus is promoted to `AppRuntimeStatus::Foreground` for that tick, so a tray-only app gets `foreground_seconds`, a window span and 窗口运行 instead of background/tray seconds, and 运行 ⊇ 窗口 ⊇ 专注 holds in new records on every page. New records only.
 - Activity take-back (v0.5.2, `tracker.rs`): a departure (idle over the threshold, or a locked session) re-credits the active seconds after the last input as inactive; the in-memory journal never outlives a break or a restart.
+- Session cache (v0.5.3, `storage.rs`): `Store::cached_sessions` keeps every `usage_sessions` row parsed in memory; it relies on a closed session never being written again (only open rows get heartbeats and their end), rereads open rows and rows past the newest id, and reloads in full when COUNT/MAX(id) disagree. Never add a write that changes a closed session without dropping this cache.
 - Install-folder fold (v0.5.2, `storage.rs`): `software_identity_aliases` maps install folders of one software to the oldest identity; self rows remember identities kept apart by company. Route every app-derived identity key through alias resolution.
 - Exit guard (v0.5.1, `app_state.rs`, `lib.rs`): close-to-tray is handled only by the page (`onCloseRequested` in App.tsx), so Rust refuses `RunEvent::ExitRequested { code: None }` (last window destroyed by itself), logs `window_lost` and rebuilds the window hidden (`tray::rebuild_main_window`, spaced by `WINDOW_REBUILD_SPACING`). Deliberate exits go through `exit_app(app, ExitReason)`; every stop writes `tracker_stopped` `{"reason": ...}` to `run_events`. A Windows session end (or a Restart Manager `WM_ENDSESSION`) still exits through tao and is recorded as `other`.
 - Glass fallback (v0.4.0): the read-only command `get_transparency_effects_enabled` reads `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\EnableTransparency` (missing or unreadable counts as on; nothing is stored). `src/glass.ts` calls it at startup and whenever the window becomes visible again, and sets `<html data-glass="off">` when it returns `false`. `data-glass="off"`, `prefers-reduced-transparency: reduce` and `@supports not (backdrop-filter: ...)` each only switch the tokens `--glass-surface`, `--side-surface` and `--glass-filter`, so panels turn opaque without duplicated rules.

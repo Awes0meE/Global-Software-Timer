@@ -249,6 +249,12 @@ v0.5.2 additionally includes:
 - One software installed in several folders is one identity: `software_identity_aliases` (created by `migrate()` on every start, schema stays 3) maps an `app:` key to its canonical key. Rule: same executable file name, not a generic stem (`GENERIC_EXECUTABLE_STEMS`), version-resource `CompanyName`s that do not conflict (read only from fixed or removable drives, never stored). Self rows mark identities kept apart by a company conflict. Every identity key derived from an app must go through alias resolution. `migrate_at_startup` folds history with `merge_software_identity` (overlapping window spans unioned, each day capped at its recorded seconds) after a `backups\GST-合并前-*.db` copy, and every such copy is kept. Binding: `docs/superpowers/specs/2026-12-05-v052-capture-accuracy-design.md`.
 - No new plugin, no new network access.
 
+v0.5.3 additionally includes:
+
+- The `回放` train keeps short cars and a round turn whatever the 视窗: cars close up to a quarter hour's length at `24小时` (`MorphPlan.pitch`), and the turn is at least `TURN_ROOM` (120 px) wide, beginning left of 此刻 when there is no room right of it (`src/timeline/morph.ts`).
+- The `概览` list and the `软件` page read sessions through `Store::cached_sessions` (`SessionCache`): parsed rows kept in memory, rereading only open rows and rows past the newest id. It rests on a closed `usage_sessions` row never being written again; any new write to a closed session must clear the cache.
+- No tracking, metric or schema change (still schema 3), no new plugin, no new network access.
+
 v0.1 excludes:
 
 - macOS implementation.
