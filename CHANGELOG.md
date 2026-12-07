@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.5.3 - 2026-12-07
 
 - Fix (timeline): the `回放` transition no longer breaks up when the 视窗 is zoomed in or 此刻 stands near the right-hand end of the band, as it does at `自动` on today. The quarter-hour cars kept the width a quarter hour has in a zoomed band (a quarter of the band at `1小时`) and the turn down at the band's end could shrink to 34 px, so the train bent at a right angle and the long cars, smeared by their speed, stood off the turn like spines. The cars now close up to the length a quarter hour has at `24小时`, and the turn is at least 120 px wide (it begins left of 此刻 when there is no room right of it).
 - Perf: the `概览` software list and the `软件` page no longer read and parse every recorded session on each refresh. Sessions already read stay in memory and only new and still-open ones are read again, since a session is never written again once it has ended. On a six-month database a refresh of the `概览` list went from about 44 ms to 8 ms and of the `软件` page from about 29 ms to 10 ms, and it no longer grows with the history.
