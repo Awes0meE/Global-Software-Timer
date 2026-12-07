@@ -5,6 +5,7 @@ use crate::domain::{
 };
 use chrono::{DateTime, Local, NaiveDate, NaiveDateTime, SecondsFormat, Utc};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use std::cell::{Ref, RefCell};
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -90,6 +91,29 @@ const GENERIC_EXECUTABLE_STEMS: &[&str] = &[
 pub struct Store {
     conn: Connection,
     companies: CompanyReader,
+    sessions: RefCell<SessionCache>,
+}
+
+/// One `usage_sessions` row, its times parsed.
+#[derive(Debug, Clone)]
+struct CachedSession {
+    id: i64,
+    app_id: i64,
+    started_at: DateTime<Utc>,
+    ended_at: Option<DateTime<Utc>>,
+    last_heartbeat_at: DateTime<Utc>,
+}
+
+/// Every session read so far, in `(app_id, id)` order, so the overview and the 软件 page do not read and parse
+/// the whole history on every refresh. A closed session is never written again (only an open one gets heartbeats
+/// and its end), so a refresh reads only the rows past the newest one seen and the rows that were open. When the
+/// table does not hold exactly the rows kept here (a savepoint on this connection rolled some back) it is read
+/// again in full.
+#[derive(Debug, Default)]
+struct SessionCache {
+    sessions: Vec<CachedSession>,
+    newest_id: i64,
+    loaded: bool,
 }
 
 /// An `app:` identity considered for folding with others of its file name.
@@ -170,6 +194,7 @@ impl Store {
         Self {
             conn,
             companies: Box::new(crate::version_info::company_name),
+            sessions: RefCell::default(),
         }
     }
 
@@ -1346,6 +1371,85 @@ impl Store {
             .map_err(StoreError::from)
     }
 
+    /// Every session, brought up to date (see `SessionCache`).
+    fn cached_sessions(&self) -> StoreResult<Ref<'_, [CachedSession]>> {
+        {
+            let mut cache = self.sessions.borrow_mut();
+            let mut result = self.refresh_sessions(&mut cache);
+            if matches!(result, Ok(false)) {
+                *cache = SessionCache::default();
+                result = self.refresh_sessions(&mut cache);
+            }
+            if let Err(error) = result {
+                *cache = SessionCache::default();
+                return Err(error);
+            }
+        }
+        Ok(Ref::map(self.sessions.borrow(), |cache| {
+            cache.sessions.as_slice()
+        }))
+    }
+
+    /// Reads the open and new rows into `cache`; `Ok(false)` when it no longer matches the table.
+    fn refresh_sessions(&self, cache: &mut SessionCache) -> StoreResult<bool> {
+        fn parse(value: &str) -> StoreResult<DateTime<Utc>> {
+            Ok(DateTime::parse_from_rfc3339(value)?.with_timezone(&Utc))
+        }
+
+        if cache.loaded {
+            let mut stmt = self.conn.prepare_cached(
+                "SELECT ended_at, last_heartbeat_at FROM usage_sessions WHERE id = ?1",
+            )?;
+            for session in cache.sessions.iter_mut().filter(|s| s.ended_at.is_none()) {
+                let Some((ended_at, last_heartbeat_at)) = stmt
+                    .query_row([session.id], |row| {
+                        Ok((row.get::<_, Option<String>>(0)?, row.get::<_, String>(1)?))
+                    })
+                    .optional()?
+                else {
+                    return Ok(false);
+                };
+                session.ended_at = ended_at.as_deref().map(parse).transpose()?;
+                session.last_heartbeat_at = parse(&last_heartbeat_at)?;
+            }
+        }
+
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, app_id, started_at, ended_at, last_heartbeat_at
+             FROM usage_sessions WHERE id > ?1 ORDER BY id",
+        )?;
+        let mut rows = stmt.query([cache.newest_id])?;
+        let read_before = cache.sessions.len();
+        while let Some(row) = rows.next()? {
+            let id: i64 = row.get(0)?;
+            cache.sessions.push(CachedSession {
+                id,
+                app_id: row.get(1)?,
+                started_at: parse(&row.get::<_, String>(2)?)?,
+                ended_at: row
+                    .get::<_, Option<String>>(3)?
+                    .as_deref()
+                    .map(parse)
+                    .transpose()?,
+                last_heartbeat_at: parse(&row.get::<_, String>(4)?)?,
+            });
+            cache.newest_id = cache.newest_id.max(id);
+        }
+        if cache.sessions.len() > read_before {
+            cache
+                .sessions
+                .sort_by_key(|session| (session.app_id, session.id));
+        }
+        cache.loaded = true;
+
+        let (count, newest_id): (i64, Option<i64>) =
+            self.conn
+                .query_row("SELECT COUNT(*), MAX(id) FROM usage_sessions", [], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?;
+        Ok(count == cache.sessions.len() as i64 && newest_id.unwrap_or(0) == cache.newest_id)
+    }
+
     /// Every app row, keyed by id, in one query (the per-id lookup costs a
     /// statement per app, which the 5 s page polls cannot afford).
     fn app_identities_by_id(&self) -> StoreResult<HashMap<i64, AppIdentity>> {
@@ -1894,16 +1998,6 @@ impl Store {
         totals_until: Option<DateTime<Utc>>,
     ) -> StoreResult<Vec<AppUsageSummary>> {
         #[derive(Debug)]
-        struct AppSessionRow {
-            app_id: i64,
-            process_name: String,
-            executable_path: String,
-            started_at: String,
-            ended_at: Option<String>,
-            last_heartbeat_at: String,
-        }
-
-        #[derive(Debug)]
         struct AppTotals {
             app_id: i64,
             display_name: String,
@@ -1922,75 +2016,42 @@ impl Store {
             .hidden_software_identity_keys()?
             .into_iter()
             .collect::<HashSet<_>>();
-        let mut stmt = self.conn.prepare(
-            r#"
-            SELECT apps.id,
-                   apps.process_name,
-                   apps.executable_path,
-                   usage_sessions.started_at,
-                   usage_sessions.ended_at,
-                   usage_sessions.last_heartbeat_at
-            FROM usage_sessions
-            INNER JOIN apps ON apps.id = usage_sessions.app_id
-            WHERE apps.is_hidden = 0
-            ORDER BY apps.id, usage_sessions.id
-            "#,
-        )?;
-        let mut rows = stmt.query([])?;
-        let mut session_rows = Vec::new();
-
-        while let Some(row) = rows.next()? {
-            session_rows.push(AppSessionRow {
-                app_id: row.get(0)?,
-                process_name: row.get(1)?,
-                executable_path: row.get(2)?,
-                started_at: row.get(3)?,
-                ended_at: row.get(4)?,
-                last_heartbeat_at: row.get(5)?,
-            });
-        }
-        drop(rows);
-        drop(stmt);
+        let apps = self.app_identities_by_id()?;
+        let aliases = self.identity_aliases()?;
+        let sessions = self.cached_sessions()?;
 
         let mut totals: HashMap<String, AppTotals> = HashMap::new();
         // An app's name and identity depend only on its own row, so each is
-        // worked out once per app, not once per session.
-        let apps = self.app_identities_by_id()?;
-        let aliases = self.identity_aliases()?;
+        // worked out once per app, not once per session: `(summary key,
+        // display name)`, or `None` for an app that is not listed.
         let mut names_by_app_id: HashMap<i64, Option<(String, String)>> = HashMap::new();
 
-        for row in session_rows {
-            let names = match names_by_app_id.entry(row.app_id) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    let app = apps
-                        .get(&row.app_id)
-                        .ok_or(rusqlite::Error::QueryReturnedNoRows)?;
-                    entry.insert(tracked_app_names(app, &aliases))
+        for session in sessions.iter() {
+            // A session whose app row is missing is left out, as the join on `apps` once did.
+            let Some(app) = apps.get(&session.app_id) else {
+                continue;
+            };
+            let names = names_by_app_id.entry(session.app_id).or_insert_with(|| {
+                if app.is_hidden {
+                    return None;
                 }
-            };
-            let Some((display_name, identity_key)) = names.clone() else {
+                tracked_app_names(app, &aliases)
+                    .filter(|(_, identity_key)| !hidden_identity_keys.contains(identity_key))
+                    .map(|(display_name, _)| (display_name.to_lowercase(), display_name))
+            });
+            let Some((summary_key, display_name)) = names.as_ref() else {
                 continue;
             };
-            if hidden_identity_keys.contains(&identity_key) {
-                continue;
-            }
 
-            let started_at = DateTime::parse_from_rfc3339(&row.started_at)?.with_timezone(&Utc);
-            let ended_at = row
-                .ended_at
-                .map(|value| DateTime::parse_from_rfc3339(&value).map(|dt| dt.with_timezone(&Utc)))
-                .transpose()?;
-            let last_heartbeat_at =
-                DateTime::parse_from_rfc3339(&row.last_heartbeat_at)?.with_timezone(&Utc);
-            let display_end = ended_at.unwrap_or(last_heartbeat_at);
+            let started_at = session.started_at;
+            let ended_at = session.ended_at;
+            let display_end = ended_at.unwrap_or(session.last_heartbeat_at);
 
-            let summary_key = display_name.to_lowercase();
-            let entry = totals.entry(summary_key).or_insert(AppTotals {
-                app_id: row.app_id,
-                display_name,
-                process_name: row.process_name.clone(),
-                executable_path: row.executable_path.clone(),
+            let entry = totals.entry(summary_key.clone()).or_insert(AppTotals {
+                app_id: session.app_id,
+                display_name: display_name.clone(),
+                process_name: app.process_name.clone(),
+                executable_path: app.executable_path.clone(),
                 total_intervals: Vec::new(),
                 today_intervals: Vec::new(),
                 active_today_seconds: 0,
@@ -1998,10 +2059,10 @@ impl Store {
                 active_app_ids: HashSet::new(),
                 is_running: false,
             });
-            let first_row_of_app = entry.app_ids.insert(row.app_id);
-            if entry.active_app_ids.insert(row.app_id) {
+            let first_row_of_app = entry.app_ids.insert(session.app_id);
+            if entry.active_app_ids.insert(session.app_id) {
                 entry.active_today_seconds += active_seconds_by_app_id
-                    .get(&row.app_id)
+                    .get(&session.app_id)
                     .copied()
                     .unwrap_or(0);
             }
@@ -2010,14 +2071,14 @@ impl Store {
             if first_row_of_app
                 && should_prefer_executable_path(
                     &entry.executable_path,
-                    &row.executable_path,
+                    &app.executable_path,
                     &entry.display_name,
-                    &row.process_name,
+                    &app.process_name,
                 )
             {
-                entry.app_id = row.app_id;
-                entry.process_name = row.process_name.clone();
-                entry.executable_path = row.executable_path.clone();
+                entry.app_id = session.app_id;
+                entry.process_name = app.process_name.clone();
+                entry.executable_path = app.executable_path.clone();
             }
             match totals_until {
                 None => entry.total_intervals.push((started_at, display_end)),
@@ -2093,14 +2154,6 @@ impl Store {
             today_focused_seconds: i64,
             last_opened_at: Option<DateTime<Utc>>,
             mark: String,
-        }
-
-        #[derive(Debug)]
-        struct SessionIntervalRow {
-            app_id: i64,
-            started_at: String,
-            ended_at: Option<String>,
-            last_heartbeat_at: String,
         }
 
         let app_rows = {
@@ -2249,44 +2302,17 @@ impl Store {
             );
         }
 
-        let session_rows = {
-            let mut stmt = self.conn.prepare(
-                r#"
-                SELECT app_id,
-                       started_at,
-                       ended_at,
-                       last_heartbeat_at
-                FROM usage_sessions
-                ORDER BY app_id, id
-                "#,
-            )?;
-            let rows = stmt.query_map([], |row| {
-                Ok(SessionIntervalRow {
-                    app_id: row.get(0)?,
-                    started_at: row.get(1)?,
-                    ended_at: row.get(2)?,
-                    last_heartbeat_at: row.get(3)?,
-                })
-            })?;
-            rows.collect::<Result<Vec<_>, _>>()?
-        };
-
-        for row in session_rows {
-            let Some(identity_key) = identity_key_by_app_id.get(&row.app_id) else {
+        let sessions = self.cached_sessions()?;
+        for session in sessions.iter() {
+            let Some(identity_key) = identity_key_by_app_id.get(&session.app_id) else {
                 continue;
             };
             let Some(totals) = totals_by_identity.get_mut(identity_key) else {
                 continue;
             };
 
-            let started_at = DateTime::parse_from_rfc3339(&row.started_at)?.with_timezone(&Utc);
-            let ended_at = row
-                .ended_at
-                .map(|value| DateTime::parse_from_rfc3339(&value).map(|dt| dt.with_timezone(&Utc)))
-                .transpose()?;
-            let last_heartbeat_at =
-                DateTime::parse_from_rfc3339(&row.last_heartbeat_at)?.with_timezone(&Utc);
-            let display_end = ended_at.unwrap_or(last_heartbeat_at);
+            let started_at = session.started_at;
+            let display_end = session.ended_at.unwrap_or(session.last_heartbeat_at);
             let session_date = started_at.with_timezone(&Local).date_naive();
 
             totals.last_opened_at = latest_optional_datetime(totals.last_opened_at, started_at);
